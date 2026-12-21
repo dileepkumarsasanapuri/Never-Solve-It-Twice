@@ -1,0 +1,27 @@
+services:
+  postgres:
+    image: pgvector/pgvector:0.8.7-pg17-trixie
+    container_name: never-solve-it-twice-db
+    restart: unless-stopped
+
+    environment:
+      POSTGRES_DB: never_solve_it_twice
+      POSTGRES_USER: nst_app
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD must be set}
+
+    ports:
+      - "5432:5432"
+
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - pg_isready -U nst_app -d never_solve_it_twice
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  postgres_data:
