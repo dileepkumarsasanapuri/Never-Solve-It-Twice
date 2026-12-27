@@ -13,6 +13,11 @@ import java.util.UUID;
 
 public interface ResolutionRepository extends JpaRepository<Resolution, UUID> {
 
+        Optional<Resolution> findByIdAndProjectIdAndOrganizationId(
+                        UUID id,
+                        UUID projectId,
+                        UUID organizationId);
+
         Optional<Resolution> findByIdAndIssueIdAndProjectIdAndOrganizationId(
                         UUID id,
                         UUID issueId,

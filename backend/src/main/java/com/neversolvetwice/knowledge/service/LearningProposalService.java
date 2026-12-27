@@ -1,0 +1,682 @@
+package com.neversolvetwice.knowledge.service;
+
+import java.util.UUID;
+
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
+import java.util.Arrays;
+import java.util.List;
+
+import com.neversolvetwice.knowledge.dto.UpdateLearningProposalRequest;
+import com.neversolvetwice.knowledge.entity.LearningLifecycleStatus;
+import com.neversolvetwice.issue.entity.Resolution;
+import com.neversolvetwice.issue.entity.ResolutionStatus;
+import com.neversolvetwice.issue.entity.VerificationOutcome;
+import com.neversolvetwice.issue.repository.ResolutionRepository;
+import com.neversolvetwice.issue.repository.VerificationRecordRepository;
+import com.neversolvetwice.knowledge.dto.CreateLearningProposalRequest;
+import com.neversolvetwice.knowledge.dto.LearningProposalResponse;
+import com.neversolvetwice.knowledge.entity.LearningProposal;
+import com.neversolvetwice.knowledge.repository.LearningProposalRepository;
+import com.neversolvetwice.organization.repository.OrganizationMembershipRepository;
+import com.neversolvetwice.organization.repository.OrganizationRepository;
+import com.neversolvetwice.project.entity.Project;
+import com.neversolvetwice.project.entity.ProjectMembership;
+import com.neversolvetwice.project.entity.ProjectRole;
+import com.neversolvetwice.project.entity.ProjectStatus;
+import com.neversolvetwice.project.repository.ProjectMembershipRepository;
+import com.neversolvetwice.project.repository.ProjectRepository;
+import com.neversolvetwice.knowledge.dto.LearningReviewRequest;
+import com.neversolvetwice.knowledge.dto.LearningReviewResponse;
+import com.neversolvetwice.knowledge.entity.LearningReview;
+import com.neversolvetwice.knowledge.entity.LearningReviewAction;
+import com.neversolvetwice.knowledge.repository.LearningReviewRepository;
+import com.neversolvetwice.knowledge.dto.LearningReviewResponse;
+import com.neversolvetwice.issue.ai.config.EmbeddingProperties;
+import com.neversolvetwice.knowledge.entity.OutboxEvent;
+import com.neversolvetwice.knowledge.repository.OutboxEventRepository;
+
+@Service
+public class LearningProposalService {
+
+    private final OrganizationRepository organizationRepository;
+    private final OrganizationMembershipRepository organizationMembershipRepository;
+    private final ProjectRepository projectRepository;
+    private final ProjectMembershipRepository projectMembershipRepository;
+    private final ResolutionRepository resolutionRepository;
+    private final VerificationRecordRepository verificationRecordRepository;
+    private final LearningProposalRepository learningProposalRepository;
+    private final LearningReviewRepository learningReviewRepository;
+    private final OutboxEventRepository outboxEventRepository;
+    private final EmbeddingProperties embeddingProperties;
+
+    public LearningProposalService(
+            OrganizationRepository organizationRepository,
+            OrganizationMembershipRepository organizationMembershipRepository,
+            ProjectRepository projectRepository,
+            ProjectMembershipRepository projectMembershipRepository,
+            ResolutionRepository resolutionRepository,
+            VerificationRecordRepository verificationRecordRepository,
+            LearningProposalRepository learningProposalRepository,
+            LearningReviewRepository learningReviewRepository,
+            OutboxEventRepository outboxEventRepository,
+            EmbeddingProperties embeddingProperties) {
+
+        this.organizationRepository = organizationRepository;
+        this.organizationMembershipRepository = organizationMembershipRepository;
+        this.projectRepository = projectRepository;
+        this.projectMembershipRepository = projectMembershipRepository;
+        this.resolutionRepository = resolutionRepository;
+        this.verificationRecordRepository = verificationRecordRepository;
+        this.learningProposalRepository = learningProposalRepository;
+        this.learningReviewRepository = learningReviewRepository;
+        this.outboxEventRepository = outboxEventRepository;
+        this.embeddingProperties = embeddingProperties;
+    }
+
+    @Transactional
+    public LearningProposalResponse createProposal(
+            UUID organizationId,
+            UUID projectId,
+            CreateLearningProposalRequest request,
+            UUID authenticatedUserId) {
+
+        Project project = authorizeProposalCreation(
+                organizationId,
+                projectId,
+                authenticatedUserId);
+
+        requireActiveProject(project);
+
+        Resolution resolution = findVerifiedResolution(
+                organizationId,
+                projectId,
+                request.sourceResolutionId());
+
+        LearningProposal proposal = new LearningProposal(
+                organizationId,
+                projectId,
+                resolution.getId(),
+                authenticatedUserId,
+                request.problem().trim(),
+                request.symptoms().trim(),
+                request.component().trim(),
+                request.rootCause().trim(),
+                request.resolutionSteps().trim(),
+                normalizeOptional(request.preconditions()),
+                toArray(request.affectedVersions()),
+                request.verification().trim(),
+                normalizeOptional(request.limitations()),
+                normalizeOptional(request.rollback()),
+                toArray(request.tags()));
+
+        proposal = learningProposalRepository.saveAndFlush(proposal);
+
+        return LearningProposalResponse.from(proposal);
+    }
+
+    private Project authorizeProposalCreation(
+            UUID organizationId,
+            UUID projectId,
+            UUID authenticatedUserId) {
+
+        if (!organizationRepository.existsById(organizationId)) {
+            throw new ResponseStatusException(
+                    HttpStatus.NOT_FOUND,
+                    "Organization not found.");
+        }
+
+        Project project = projectRepository.findById(projectId)
+                .filter(p -> p.getOrganizationId().equals(organizationId))
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND,
+                        "Project not found."));
+
+        boolean isOrganizationMember = organizationMembershipRepository
+                .existsByOrganizationIdAndUserId(
+                        organizationId,
+                        authenticatedUserId);
+
+        if (!isOrganizationMember) {
+            throw new ResponseStatusException(
+                    HttpStatus.FORBIDDEN,
+                    "You are not a member of this organization.");
+        }
+
+        ProjectMembership membership = projectMembershipRepository
+                .findByProjectIdAndUserId(projectId, authenticatedUserId)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.FORBIDDEN,
+                        "You are not a member of this project."));
+
+        if (membership.getRole() == ProjectRole.PROJECT_VIEWER) {
+            throw new ResponseStatusException(
+                    HttpStatus.FORBIDDEN,
+                    "Project viewers cannot create learning proposals.");
+        }
+
+        return project;
+    }
+
+    private void requireActiveProject(Project project) {
+        if (project.getStatus() != ProjectStatus.ACTIVE) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Learning proposals cannot be created in an archived project.");
+        }
+    }
+
+    private Resolution findVerifiedResolution(
+            UUID organizationId,
+            UUID projectId,
+            UUID resolutionId) {
+
+        Resolution resolution = resolutionRepository.findById(resolutionId)
+                .filter(candidate -> candidate.getOrganizationId().equals(organizationId)
+                        && candidate.getProjectId().equals(projectId))
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND,
+                        "Resolution not found in this project."));
+
+        if (resolution.getStatus() != ResolutionStatus.VERIFIED) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "A learning proposal can only be created from a verified resolution.");
+        }
+
+        boolean hasSuccessfulVerification = verificationRecordRepository
+                .existsByResolutionIdAndProjectIdAndOrganizationIdAndOutcome(
+                        resolutionId,
+                        projectId,
+                        organizationId,
+                        VerificationOutcome.SUCCESS);
+
+        if (!hasSuccessfulVerification) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "The resolution does not have a successful verification record.");
+        }
+
+        return resolution;
+    }
+
+    private String normalizeOptional(String value) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+
+        return value.trim();
+    }
+
+    private String[] toArray(java.util.List<String> values) {
+        if (values == null || values.isEmpty()) {
+            return new String[0];
+        }
+
+        return values.stream()
+                .map(String::trim)
+                .toArray(String[]::new);
+    }
+
+    @Transactional
+    public LearningProposalResponse updateProposal(
+            UUID organizationId,
+            UUID projectId,
+            UUID proposalId,
+            UpdateLearningProposalRequest request,
+            UUID authenticatedUserId,
+            long expectedVersion) {
+
+        if (!organizationRepository.existsById(organizationId)) {
+            throw new ResponseStatusException(
+                    HttpStatus.NOT_FOUND,
+                    "Organization not found.");
+        }
+
+        Project project = projectRepository.findById(projectId)
+                .filter(p -> p.getOrganizationId().equals(organizationId))
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND,
+                        "Project not found."));
+
+        if (!organizationMembershipRepository.existsByOrganizationIdAndUserId(
+                organizationId, authenticatedUserId)) {
+            throw new ResponseStatusException(
+                    HttpStatus.FORBIDDEN,
+                    "You are not a member of this organization.");
+        }
+
+        ProjectMembership membership = projectMembershipRepository
+                .findByProjectIdAndUserId(projectId, authenticatedUserId)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.FORBIDDEN,
+                        "You are not a member of this project."));
+
+        if (membership.getRole() == ProjectRole.PROJECT_VIEWER) {
+            throw new ResponseStatusException(
+                    HttpStatus.FORBIDDEN,
+                    "Project viewers cannot edit learning proposals.");
+        }
+
+        requireActiveProject(project);
+
+        LearningProposal proposal = learningProposalRepository.findById(proposalId)
+                .filter(p -> p.getOrganizationId().equals(organizationId)
+                        && p.getProjectId().equals(projectId))
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND,
+                        "Learning proposal not found."));
+
+        if (!proposal.getProposerId().equals(authenticatedUserId)) {
+            throw new ResponseStatusException(
+                    HttpStatus.FORBIDDEN,
+                    "Only the original proposer can edit this proposal.");
+        }
+
+        if (proposal.getVersion() != expectedVersion) {
+            throw new ResponseStatusException(
+                    HttpStatus.PRECONDITION_FAILED,
+                    "The proposal has changed. Fetch its latest version before editing.");
+        }
+
+        if (proposal.getLifecycleStatus() != LearningLifecycleStatus.DRAFT
+                && proposal.getLifecycleStatus() != LearningLifecycleStatus.CHANGES_REQUESTED) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Only draft or changes-requested proposals can be edited.");
+        }
+
+        String problem = request.problem().trim();
+        String symptoms = request.symptoms().trim();
+        String component = request.component().trim();
+        String rootCause = request.rootCause().trim();
+        String resolutionSteps = request.resolutionSteps().trim();
+        String preconditions = normalizeOptional(request.preconditions());
+        String verification = request.verification().trim();
+        String limitations = normalizeOptional(request.limitations());
+        String rollback = normalizeOptional(request.rollback());
+
+        String[] affectedVersions = toArray(request.affectedVersions());
+        String[] tags = toArray(request.tags());
+
+        boolean unchanged = proposal.getProblem().equals(problem)
+                && proposal.getSymptoms().equals(symptoms)
+                && proposal.getComponent().equals(component)
+                && proposal.getRootCause().equals(rootCause)
+                && proposal.getResolutionSteps().equals(resolutionSteps)
+                && java.util.Objects.equals(proposal.getPreconditions(), preconditions)
+                && Arrays.equals(proposal.getAffectedVersions(), affectedVersions)
+                && proposal.getVerification().equals(verification)
+                && java.util.Objects.equals(proposal.getLimitations(), limitations)
+                && java.util.Objects.equals(proposal.getRollback(), rollback)
+                && Arrays.equals(proposal.getTags(), tags);
+
+        if (unchanged) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "The update does not change any proposal content.");
+        }
+
+        proposal.updateContent(
+                problem,
+                symptoms,
+                component,
+                rootCause,
+                resolutionSteps,
+                preconditions,
+                affectedVersions,
+                verification,
+                limitations,
+                rollback,
+                tags);
+
+        LearningProposal updated = learningProposalRepository.saveAndFlush(proposal);
+
+        return LearningProposalResponse.from(updated);
+    }
+
+    @Transactional
+    public LearningProposalResponse submitProposal(
+            UUID organizationId,
+            UUID projectId,
+            UUID proposalId,
+            UUID authenticatedUserId) {
+
+        if (!organizationRepository.existsById(organizationId)) {
+            throw new ResponseStatusException(
+                    HttpStatus.NOT_FOUND,
+                    "Organization not found.");
+        }
+
+        Project project = projectRepository.findById(projectId)
+                .filter(p -> p.getOrganizationId().equals(organizationId))
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND,
+                        "Project not found."));
+
+        if (!organizationMembershipRepository.existsByOrganizationIdAndUserId(
+                organizationId, authenticatedUserId)) {
+            throw new ResponseStatusException(
+                    HttpStatus.FORBIDDEN,
+                    "You are not a member of this organization.");
+        }
+
+        ProjectMembership membership = projectMembershipRepository
+                .findByProjectIdAndUserId(projectId, authenticatedUserId)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.FORBIDDEN,
+                        "You are not a member of this project."));
+
+        if (membership.getRole() == ProjectRole.PROJECT_VIEWER) {
+            throw new ResponseStatusException(
+                    HttpStatus.FORBIDDEN,
+                    "Project viewers cannot submit learning proposals.");
+        }
+
+        requireActiveProject(project);
+
+        LearningProposal proposal = learningProposalRepository.findById(proposalId)
+                .filter(p -> p.getOrganizationId().equals(organizationId)
+                        && p.getProjectId().equals(projectId))
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND,
+                        "Learning proposal not found."));
+
+        if (!proposal.getProposerId().equals(authenticatedUserId)) {
+            throw new ResponseStatusException(
+                    HttpStatus.FORBIDDEN,
+                    "Only the original proposer can submit this proposal.");
+        }
+
+        if (proposal.getLifecycleStatus() != LearningLifecycleStatus.DRAFT) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Only draft proposals can be submitted for review.");
+        }
+
+        proposal.submitForReview();
+
+        LearningProposal submitted = learningProposalRepository.saveAndFlush(proposal);
+
+        return LearningProposalResponse.from(submitted);
+    }
+
+    @Transactional
+    public LearningProposalResponse requestChanges(
+            UUID organizationId,
+            UUID projectId,
+            UUID proposalId,
+            LearningReviewRequest request,
+            UUID authenticatedUserId) {
+
+        return reviewProposal(
+                organizationId,
+                projectId,
+                proposalId,
+                request,
+                authenticatedUserId,
+                LearningReviewAction.CHANGES_REQUESTED);
+    }
+
+    @Transactional
+    public LearningProposalResponse rejectProposal(
+            UUID organizationId,
+            UUID projectId,
+            UUID proposalId,
+            LearningReviewRequest request,
+            UUID authenticatedUserId) {
+
+        return reviewProposal(
+                organizationId,
+                projectId,
+                proposalId,
+                request,
+                authenticatedUserId,
+                LearningReviewAction.REJECTED);
+    }
+
+    private LearningProposalResponse reviewProposal(
+            UUID organizationId,
+            UUID projectId,
+            UUID proposalId,
+            LearningReviewRequest request,
+            UUID authenticatedUserId,
+            LearningReviewAction action) {
+
+        if (!organizationRepository.existsById(organizationId)) {
+            throw new ResponseStatusException(
+                    HttpStatus.NOT_FOUND,
+                    "Organization not found.");
+        }
+
+        Project project = projectRepository.findById(projectId)
+                .filter(p -> p.getOrganizationId().equals(organizationId))
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND,
+                        "Project not found."));
+
+        if (!organizationMembershipRepository.existsByOrganizationIdAndUserId(
+                organizationId, authenticatedUserId)) {
+            throw new ResponseStatusException(
+                    HttpStatus.FORBIDDEN,
+                    "You are not a member of this organization.");
+        }
+
+        ProjectMembership membership = projectMembershipRepository
+                .findByProjectIdAndUserId(projectId, authenticatedUserId)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.FORBIDDEN,
+                        "You are not a member of this project."));
+
+        if (!membership.isCanReview()) {
+            throw new ResponseStatusException(
+                    HttpStatus.FORBIDDEN,
+                    "You do not have permission to review learning proposals.");
+        }
+
+        requireActiveProject(project);
+
+        LearningProposal proposal = learningProposalRepository.findById(proposalId)
+                .filter(p -> p.getOrganizationId().equals(organizationId)
+                        && p.getProjectId().equals(projectId))
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND,
+                        "Learning proposal not found."));
+
+        if (proposal.getProposerId().equals(authenticatedUserId)) {
+            throw new ResponseStatusException(
+                    HttpStatus.FORBIDDEN,
+                    "Proposers cannot review their own proposals.");
+        }
+
+        if (proposal.getLifecycleStatus() != LearningLifecycleStatus.PENDING_REVIEW) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Only proposals pending review can be reviewed.");
+        }
+
+        String comments = request.comments().trim();
+
+        if (comments.isEmpty()) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Review comments cannot be blank.");
+        }
+
+        if (action == LearningReviewAction.CHANGES_REQUESTED) {
+            proposal.requestChanges();
+        } else if (action == LearningReviewAction.REJECTED) {
+            proposal.reject();
+        } else {
+            throw new IllegalArgumentException("Unsupported review action.");
+        }
+
+        LearningReview review = new LearningReview(
+                organizationId,
+                projectId,
+                proposalId,
+                authenticatedUserId,
+                action,
+                comments,
+                proposal.getRevision());
+
+        LearningProposal updated = learningProposalRepository.saveAndFlush(proposal);
+
+        learningReviewRepository.saveAndFlush(review);
+
+        return LearningProposalResponse.from(updated);
+    }
+
+    @Transactional
+    public LearningProposalResponse approveProposal(
+            UUID organizationId,
+            UUID projectId,
+            UUID proposalId,
+            LearningReviewRequest request,
+            UUID authenticatedUserId) {
+
+        if (!organizationRepository.existsById(organizationId)) {
+            throw new ResponseStatusException(
+                    HttpStatus.NOT_FOUND,
+                    "Organization not found.");
+        }
+
+        Project project = projectRepository.findById(projectId)
+                .filter(p -> p.getOrganizationId().equals(organizationId))
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND,
+                        "Project not found."));
+
+        if (!organizationMembershipRepository.existsByOrganizationIdAndUserId(
+                organizationId, authenticatedUserId)) {
+            throw new ResponseStatusException(
+                    HttpStatus.FORBIDDEN,
+                    "You are not a member of this organization.");
+        }
+
+        ProjectMembership membership = projectMembershipRepository
+                .findByProjectIdAndUserId(projectId, authenticatedUserId)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.FORBIDDEN,
+                        "You are not a member of this project."));
+
+        if (!membership.isCanReview()) {
+            throw new ResponseStatusException(
+                    HttpStatus.FORBIDDEN,
+                    "You do not have permission to review learning proposals.");
+        }
+
+        requireActiveProject(project);
+
+        LearningProposal proposal = learningProposalRepository.findById(proposalId)
+                .filter(p -> p.getOrganizationId().equals(organizationId)
+                        && p.getProjectId().equals(projectId))
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND,
+                        "Learning proposal not found."));
+
+        if (proposal.getProposerId().equals(authenticatedUserId)) {
+            throw new ResponseStatusException(
+                    HttpStatus.FORBIDDEN,
+                    "Proposers cannot approve their own proposals.");
+        }
+
+        if (proposal.getLifecycleStatus() != LearningLifecycleStatus.PENDING_REVIEW) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Only proposals pending review can be approved.");
+        }
+
+        if (!embeddingProperties.isEnabled()
+                || !embeddingProperties.isConfigurationComplete()) {
+            throw new ResponseStatusException(
+                    HttpStatus.SERVICE_UNAVAILABLE,
+                    "Embedding must be enabled and fully configured before approval.");
+        }
+
+        String comments = request.comments().trim();
+
+        if (comments.isEmpty()) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Review comments cannot be blank.");
+        }
+
+        String embeddingModelId = embeddingProperties.getProvider().trim()
+                + ":"
+                + embeddingProperties.getModel().trim();
+
+        proposal.approve(authenticatedUserId);
+
+        LearningReview review = new LearningReview(
+                organizationId,
+                projectId,
+                proposalId,
+                authenticatedUserId,
+                LearningReviewAction.APPROVED,
+                comments,
+                proposal.getRevision());
+
+        OutboxEvent outboxEvent = new OutboxEvent(
+                organizationId,
+                projectId,
+                proposalId,
+                proposal.getRevision(),
+                embeddingModelId);
+
+        LearningProposal approved = learningProposalRepository.saveAndFlush(proposal);
+
+        learningReviewRepository.saveAndFlush(review);
+
+        outboxEventRepository.saveAndFlush(outboxEvent);
+
+        return LearningProposalResponse.from(approved);
+    }
+
+    @Transactional(readOnly = true)
+    public List<LearningReviewResponse> getReviewHistory(
+            UUID organizationId,
+            UUID projectId,
+            UUID proposalId,
+            UUID authenticatedUserId) {
+
+        if (!organizationRepository.existsById(organizationId)) {
+            throw new ResponseStatusException(
+                    HttpStatus.NOT_FOUND,
+                    "Organization not found.");
+        }
+
+        projectRepository.findById(projectId)
+                .filter(project -> project.getOrganizationId().equals(organizationId))
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND,
+                        "Project not found."));
+
+        if (!organizationMembershipRepository.existsByOrganizationIdAndUserId(
+                organizationId, authenticatedUserId)) {
+            throw new ResponseStatusException(
+                    HttpStatus.FORBIDDEN,
+                    "You are not a member of this organization.");
+        }
+
+        projectMembershipRepository.findByProjectIdAndUserId(projectId, authenticatedUserId)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.FORBIDDEN,
+                        "You are not a member of this project."));
+
+        learningProposalRepository.findById(proposalId)
+                .filter(proposal -> proposal.getOrganizationId().equals(organizationId)
+                        && proposal.getProjectId().equals(projectId))
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND,
+                        "Learning proposal not found."));
+
+        return learningReviewRepository
+                .findAllByLearningIdOrderByCreatedAtDesc(proposalId)
+                .stream()
+                .map(LearningReviewResponse::from)
+                .toList();
+    }
+}

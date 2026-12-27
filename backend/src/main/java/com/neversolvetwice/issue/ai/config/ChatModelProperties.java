@@ -24,7 +24,7 @@ public class ChatModelProperties {
 
     private double temperature = 0.2;
 
-    private int maxCompletionTokens = 2048;
+    private int maxCompletionTokens = 4096;
 
     public boolean isEnabled() {
         return enabled;
@@ -100,7 +100,7 @@ public class ChatModelProperties {
         this.provider = provider;
     }
 
-    @AssertTrue(message = "AI_CHAT_ENABLED requires GROQ_API_KEY (or the configured provider API key).")
+    @AssertTrue(message = "AI_CHAT_ENABLED requires the configured AI provider API key.")
     public boolean isApiKeyConfiguredWhenEnabled() {
         return !enabled || (apiKey != null && !apiKey.isBlank());
     }

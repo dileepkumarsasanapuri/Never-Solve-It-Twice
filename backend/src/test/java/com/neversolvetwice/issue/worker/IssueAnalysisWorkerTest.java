@@ -53,6 +53,10 @@ class IssueAnalysisWorkerTest {
     private final ClaimedIssueAnalysis claimedAnalysis = new ClaimedIssueAnalysis(
             analysisId,
             claimToken,
+            UUID.randomUUID(),
+            UUID.randomUUID(),
+            UUID.randomUUID(),
+            UUID.randomUUID(),
             input);
 
     @BeforeEach

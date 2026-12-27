@@ -3,8 +3,13 @@ package com.neversolvetwice.issue.ai.adapter;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.neversolvetwice.issue.ai.config.ChatModelProperties;
+import com.neversolvetwice.issue.ai.model.InvestigationEvidence;
 import com.neversolvetwice.issue.ai.model.IssueAnalysisInput;
 import com.neversolvetwice.issue.ai.model.IssueAnalysisResult;
+import com.neversolvetwice.issue.ai.model.KnowledgeApplicability;
+
+import java.util.List;
+import java.util.UUID;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -84,7 +89,7 @@ class OpenAiCompatibleChatModelAdapterTest {
                         MediaType.APPLICATION_JSON))
                 .andExpect(jsonPath("$.model").value(MODEL))
                 .andExpect(jsonPath("$.temperature").value(0.2))
-                .andExpect(jsonPath("$.max_completion_tokens").value(2048))
+                .andExpect(jsonPath("$.max_completion_tokens").value(4096))
                 .andExpect(jsonPath("$.response_format.type").value("json_object"))
                 .andExpect(jsonPath("$.messages[0].role").value("system"))
                 .andExpect(jsonPath("$.messages[1].role").value("user"))
@@ -111,6 +116,55 @@ class OpenAiCompatibleChatModelAdapterTest {
         assertEquals(0.92, result.confidence());
 
         assertEquals(1, result.contributingFactors().size());
+
+        server.verify();
+    }
+
+    @Test
+    void shouldIncludeHistoricalKnowledgeEvidenceInUserPrompt() {
+
+        InvestigationEvidence evidence = sampleEvidence();
+
+        String response = """
+                {
+                  "choices": [
+                    {
+                      "message": {
+                        "role": "assistant",
+                        "content": "{\\"summary\\":\\"Premium regression\\",\\"probableRootCause\\":\\"Incorrect renewal calculation\\",\\"contributingFactors\\":[\\"Duplicate premium addition\\"],\\"investigationSteps\\":[\\"Inspect renewal logic\\"],\\"suggestedFixes\\":[\\"Correct calculation\\"],\\"confidence\\":0.9}"
+                      }
+                    }
+                  ]
+                }
+                """;
+
+        server.expect(requestTo(
+                        "https://api.groq.com/openai/v1/chat/completions"))
+                .andExpect(jsonPath("$.messages[1].content")
+                        .value(containsString(
+                                evidence.learningId().toString())))
+                .andExpect(jsonPath("$.messages[1].content")
+                        .value(containsString("REVISION:\n2")))
+                .andExpect(jsonPath("$.messages[1].content")
+                        .value(containsString("SUPPORTING")))
+                .andExpect(jsonPath("$.messages[1].content")
+                        .value(containsString(
+                                "Both component and version match.")))
+                .andExpect(jsonPath("$.messages[1].content")
+                        .value(containsString(
+                                "Previous premium was added twice.")))
+                .andExpect(jsonPath("$.messages[1].content")
+                        .value(containsString(
+                                "Verified by regression tests.")))
+                .andRespond(withSuccess(
+                        response,
+                        MediaType.APPLICATION_JSON));
+
+        IssueAnalysisResult result = adapter.analyze(
+                validInput(),
+                List.of(evidence));
+
+        assertEquals("Premium regression", result.summary());
 
         server.verify();
     }
@@ -235,6 +289,26 @@ class OpenAiCompatibleChatModelAdapterTest {
                 "PREMIUM_CALCULATION_ERROR",
                 "Production",
                 "2.4.1");
+    }
+
+    private InvestigationEvidence sampleEvidence() {
+
+        return new InvestigationEvidence(
+                UUID.fromString("11111111-1111-1111-1111-111111111111"),
+                2,
+                KnowledgeApplicability.SUPPORTING,
+                "Both component and version match.",
+                "Premium renewal calculation",
+                "Renewal premium increases unexpectedly.",
+                "PolicyEngine",
+                "Previous premium was added twice.",
+                "Recalculate renewal premium independently.",
+                "Policy must be active.",
+                List.of("2.1"),
+                "Verified by regression tests.",
+                "Applies only to renewal calculations.",
+                "Revert the renewal calculation change.",
+                List.of("premium", "renewal"));
     }
 
     @Test

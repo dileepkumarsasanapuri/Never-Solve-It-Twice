@@ -7,25 +7,47 @@ import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.web.client.RestClient;
 
 @Configuration
-@EnableConfigurationProperties(ChatModelProperties.class)
+@EnableConfigurationProperties({
+                ChatModelProperties.class,
+                EmbeddingProperties.class
+})
 public class AiClientConfig {
 
-    @Bean
-    public RestClient aiRestClient(
-            RestClient.Builder builder,
-            ChatModelProperties properties) {
+        @Bean
+        public RestClient aiRestClient(
+                        RestClient.Builder builder,
+                        ChatModelProperties properties) {
 
-        SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();
+                SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();
 
-        requestFactory.setConnectTimeout(
-                properties.getConnectTimeout());
+                requestFactory.setConnectTimeout(
+                                properties.getConnectTimeout());
 
-        requestFactory.setReadTimeout(
-                properties.getReadTimeout());
+                requestFactory.setReadTimeout(
+                                properties.getReadTimeout());
 
-        return builder
-                .baseUrl(properties.getBaseUrl())
-                .requestFactory(requestFactory)
-                .build();
-    }
+                return builder
+                                .baseUrl(properties.getBaseUrl())
+                                .requestFactory(requestFactory)
+                                .build();
+        }
+
+        @Bean
+        public RestClient embeddingRestClient(
+                        RestClient.Builder builder,
+                        EmbeddingProperties properties) {
+
+                SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();
+
+                requestFactory.setConnectTimeout(
+                                properties.getConnectTimeout());
+
+                requestFactory.setReadTimeout(
+                                properties.getReadTimeout());
+
+                return builder
+                                .baseUrl(properties.getBaseUrl())
+                                .requestFactory(requestFactory)
+                                .build();
+        }
 }

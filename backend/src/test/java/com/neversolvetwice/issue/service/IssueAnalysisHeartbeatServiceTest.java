@@ -54,6 +54,10 @@ class IssueAnalysisHeartbeatServiceTest {
         claimedAnalysis = new ClaimedIssueAnalysis(
                 analysisId,
                 claimToken,
+                UUID.randomUUID(),
+                UUID.randomUUID(),
+                UUID.randomUUID(),
+                UUID.randomUUID(),
                 null);
     }
 

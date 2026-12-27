@@ -67,6 +67,10 @@ public class IssueAnalysisLifecycleService {
         return new ClaimedIssueAnalysis(
                 analysis.getId(),
                 claimToken,
+                analysis.getOrganizationId(),
+                analysis.getProjectId(),
+                analysis.getIssueId(),
+                analysis.getRequestedBy(),
                 input);
     }
 

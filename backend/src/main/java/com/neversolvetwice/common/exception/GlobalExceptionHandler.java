@@ -4,6 +4,7 @@ import com.neversolvetwice.common.dto.ApiErrorResponse;
 import jakarta.servlet.http.HttpServletRequest;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.slf4j.MDC;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
@@ -14,116 +15,108 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.server.ResponseStatusException;
 
-import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
 @RestControllerAdvice
 public class GlobalExceptionHandler {
 
-    private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
+        private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
 
-    @ExceptionHandler(MethodArgumentNotValidException.class)
-    public ResponseEntity<ApiErrorResponse> handleValidationException(
-            MethodArgumentNotValidException exception,
-            HttpServletRequest request) {
+        @ExceptionHandler(MethodArgumentNotValidException.class)
+        public ResponseEntity<ApiErrorResponse> handleValidationException(
+                        MethodArgumentNotValidException exception,
+                        HttpServletRequest request) {
 
-        Map<String, String> validationErrors = new LinkedHashMap<>();
+                Map<String, String> fieldErrors = new LinkedHashMap<>();
 
-        exception.getBindingResult()
-                .getFieldErrors()
-                .forEach(error -> validationErrors.putIfAbsent(
-                        error.getField(),
-                        error.getDefaultMessage() != null
-                                ? error.getDefaultMessage()
-                                : "Invalid value."));
+                exception.getBindingResult()
+                                .getFieldErrors()
+                                .forEach(error -> fieldErrors.putIfAbsent(
+                                                error.getField(),
+                                                error.getDefaultMessage() != null
+                                                                ? error.getDefaultMessage()
+                                                                : "Invalid value."));
 
-        return buildResponse(
-                HttpStatus.BAD_REQUEST,
-                "Request validation failed.",
-                request.getRequestURI(),
-                validationErrors);
-    }
+                return buildResponse(
+                                HttpStatus.BAD_REQUEST,
+                                "Request validation failed.",
+                                fieldErrors);
+        }
 
-    @ExceptionHandler(HttpMessageNotReadableException.class)
-    public ResponseEntity<ApiErrorResponse> handleUnreadableRequest(
-            HttpMessageNotReadableException exception,
-            HttpServletRequest request) {
+        @ExceptionHandler(HttpMessageNotReadableException.class)
+        public ResponseEntity<ApiErrorResponse> handleUnreadableRequest(
+                        HttpMessageNotReadableException exception,
+                        HttpServletRequest request) {
 
-        return buildResponse(
-                HttpStatus.BAD_REQUEST,
-                "Request body is missing, malformed, or contains invalid data.",
-                request.getRequestURI(),
-                Map.of());
-    }
+                return buildResponse(
+                                HttpStatus.BAD_REQUEST,
+                                "Request body is missing, malformed, or contains invalid data.",
+                                null);
+        }
 
-    @ExceptionHandler(ResponseStatusException.class)
-    public ResponseEntity<ApiErrorResponse> handleResponseStatusException(
-            ResponseStatusException exception,
-            HttpServletRequest request) {
+        @ExceptionHandler(ResponseStatusException.class)
+        public ResponseEntity<ApiErrorResponse> handleResponseStatusException(
+                        ResponseStatusException exception,
+                        HttpServletRequest request) {
 
-        String message = exception.getReason() != null
-                ? exception.getReason()
-                : "The request could not be completed.";
+                String message = exception.getReason() != null
+                                ? exception.getReason()
+                                : "The request could not be completed.";
 
-        return buildResponse(
-                exception.getStatusCode(),
-                message,
-                request.getRequestURI(),
-                Map.of());
-    }
+                return buildResponse(
+                                exception.getStatusCode(),
+                                message,
+                                null);
+        }
 
-    @ExceptionHandler(DataIntegrityViolationException.class)
-    public ResponseEntity<ApiErrorResponse> handleDataIntegrityViolation(
-            DataIntegrityViolationException exception,
-            HttpServletRequest request) {
+        @ExceptionHandler(DataIntegrityViolationException.class)
+        public ResponseEntity<ApiErrorResponse> handleDataIntegrityViolation(
+                        DataIntegrityViolationException exception,
+                        HttpServletRequest request) {
 
-        log.warn("Database constraint violation at {}", request.getRequestURI());
+                log.warn("Database constraint violation at {}", request.getRequestURI());
 
-        return buildResponse(
-                HttpStatus.CONFLICT,
-                "The request conflicts with existing data.",
-                request.getRequestURI(),
-                Map.of());
-    }
+                return buildResponse(
+                                HttpStatus.CONFLICT,
+                                "The request conflicts with existing data.",
+                                null);
+        }
 
-    @ExceptionHandler(Exception.class)
-    public ResponseEntity<ApiErrorResponse> handleUnexpectedException(
-            Exception exception,
-            HttpServletRequest request) {
+        @ExceptionHandler(Exception.class)
+        public ResponseEntity<ApiErrorResponse> handleUnexpectedException(
+                        Exception exception,
+                        HttpServletRequest request) {
 
-        log.error(
-                "Unexpected error while processing {}",
-                request.getRequestURI(),
-                exception);
+                log.error(
+                                "Unexpected error while processing {}",
+                                request.getRequestURI(),
+                                exception);
 
-        return buildResponse(
-                HttpStatus.INTERNAL_SERVER_ERROR,
-                "An unexpected error occurred.",
-                request.getRequestURI(),
-                Map.of());
-    }
+                return buildResponse(
+                                HttpStatus.INTERNAL_SERVER_ERROR,
+                                "An unexpected error occurred.",
+                                null);
+        }
 
-    private ResponseEntity<ApiErrorResponse> buildResponse(
-            HttpStatusCode status,
-            String message,
-            String path,
-            Map<String, String> validationErrors) {
+        private ResponseEntity<ApiErrorResponse> buildResponse(
+                        HttpStatusCode status,
+                        String message,
+                        Map<String, String> fieldErrors) {
 
-        HttpStatus resolvedStatus = HttpStatus.resolve(status.value());
+                HttpStatus resolvedStatus = HttpStatus.resolve(status.value());
 
-        String error = resolvedStatus != null
-                ? resolvedStatus.getReasonPhrase()
-                : "HTTP Error";
+                String code = resolvedStatus != null
+                                ? resolvedStatus.name()
+                                : "HTTP_ERROR";
 
-        ApiErrorResponse response = new ApiErrorResponse(
-                Instant.now(),
-                status.value(),
-                error,
-                message,
-                path,
-                validationErrors);
+                ApiErrorResponse response = new ApiErrorResponse(
+                                code,
+                                message,
+                                MDC.get("correlationId"),
+                                fieldErrors,
+                                null);
 
-        return ResponseEntity.status(status).body(response);
-    }
+                return ResponseEntity.status(status).body(response);
+        }
 }

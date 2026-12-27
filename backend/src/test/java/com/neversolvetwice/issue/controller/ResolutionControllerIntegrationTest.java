@@ -545,7 +545,7 @@ class ResolutionControllerIntegrationTest {
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
         assertThat(response.getBody()).isNotNull();
-        assertThat(response.getBody().get("status")).isEqualTo(400);
+        assertThat(response.getBody().get("code")).isEqualTo("BAD_REQUEST");
     }
 
     @Test
@@ -576,7 +576,7 @@ class ResolutionControllerIntegrationTest {
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
         assertThat(response.getBody()).isNotNull();
-        assertThat(response.getBody().get("status")).isEqualTo(400);
+        assertThat(response.getBody().get("code")).isEqualTo("BAD_REQUEST");
     }
 
     @Test

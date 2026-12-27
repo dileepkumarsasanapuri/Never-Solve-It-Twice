@@ -220,6 +220,35 @@ class IssueAnalysisLifecycleServiceIntegrationTest {
                 return UUID.fromString(response.getBody().get("id").toString());
         }
 
+        private void assertClaimedContext(
+                        ClaimedIssueAnalysis claimed,
+                        UUID analysisId,
+                        String requesterId) {
+
+                Map<String, Object> row = jdbcTemplate.queryForMap(
+                                """
+                                SELECT organization_id, project_id, issue_id, requested_by
+                                FROM issue_analyses
+                                WHERE id = ?
+                                """,
+                                analysisId);
+
+                assertThat(claimed.organizationId())
+                                .isEqualTo(UUID.fromString(row.get("organization_id").toString()));
+
+                assertThat(claimed.projectId())
+                                .isEqualTo(UUID.fromString(row.get("project_id").toString()));
+
+                assertThat(claimed.issueId())
+                                .isEqualTo(UUID.fromString(row.get("issue_id").toString()));
+
+                assertThat(claimed.requestedBy())
+                                .isEqualTo(UUID.fromString(row.get("requested_by").toString()));
+
+                assertThat(claimed.requestedBy())
+                                .isEqualTo(UUID.fromString(requesterId));
+        }
+
         @Test
         void shouldStartAndCompleteAnalysisSuccessfully() {
 
@@ -371,7 +400,9 @@ class IssueAnalysisLifecycleServiceIntegrationTest {
 
                 when(chatModelPort.providerName()).thenReturn("groq");
                 when(chatModelPort.modelName()).thenReturn("test-model");
-                when(chatModelPort.analyze(org.mockito.ArgumentMatchers.any()))
+                when(chatModelPort.analyze(
+                                org.mockito.ArgumentMatchers.any(),
+                                org.mockito.ArgumentMatchers.anyList()))
                                 .thenReturn(aiResult);
 
                 executionService.execute(analysisId);
@@ -400,7 +431,9 @@ class IssueAnalysisLifecycleServiceIntegrationTest {
                 assertThat(completedRow.get("completed_at")).isNotNull();
 
                 org.mockito.Mockito.verify(chatModelPort)
-                                .analyze(org.mockito.ArgumentMatchers.any());
+                                .analyze(
+                                                org.mockito.ArgumentMatchers.any(),
+                                                org.mockito.ArgumentMatchers.anyList());
         }
 
         @Test
@@ -413,7 +446,9 @@ class IssueAnalysisLifecycleServiceIntegrationTest {
                 when(chatModelPort.providerName()).thenReturn("groq");
                 when(chatModelPort.modelName()).thenReturn("test-model");
 
-                when(chatModelPort.analyze(org.mockito.ArgumentMatchers.any()))
+                when(chatModelPort.analyze(
+                                org.mockito.ArgumentMatchers.any(),
+                                org.mockito.ArgumentMatchers.anyList()))
                                 .thenThrow(new RuntimeException("Simulated provider failure"));
 
                 assertDoesNotThrow(() -> executionService.execute(analysisId));
@@ -441,7 +476,9 @@ class IssueAnalysisLifecycleServiceIntegrationTest {
                 assertThat(failedRow.get("completed_at")).isNotNull();
 
                 org.mockito.Mockito.verify(chatModelPort)
-                                .analyze(org.mockito.ArgumentMatchers.any());
+                                .analyze(
+                                                org.mockito.ArgumentMatchers.any(),
+                                                org.mockito.ArgumentMatchers.anyList());
         }
 
         @Test
@@ -456,6 +493,8 @@ class IssueAnalysisLifecycleServiceIntegrationTest {
                                 "test-model");
 
                 assertThat(claimed).isPresent();
+
+                assertClaimedContext(claimed.get(), analysisId, user.get("userId"));
 
                 assertThat(claimed.get().analysisId())
                                 .isEqualTo(analysisId);
@@ -632,6 +671,7 @@ class IssueAnalysisLifecycleServiceIntegrationTest {
                                 "test-model");
 
                 assertThat(claimed.analysisId()).isEqualTo(analysisId);
+                assertClaimedContext(claimed, analysisId, user.get("userId"));
                 assertThat(claimed.claimToken()).isNotNull();
                 assertThat(claimed.input().title())
                                 .isEqualTo("Incorrect premium calculation");

@@ -1,9 +1,17 @@
+
 package com.neversolvetwice.issue.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.neversolvetwice.issue.ai.model.InvestigationEvidence;
 import com.neversolvetwice.issue.ai.model.IssueAnalysisInput;
 import com.neversolvetwice.issue.ai.model.IssueAnalysisResult;
+import com.neversolvetwice.issue.ai.model.IssueInvestigationReport;
+import com.neversolvetwice.issue.ai.model.KnowledgeRetrievalMode;
 import com.neversolvetwice.issue.ai.port.ChatModelPort;
+import com.neversolvetwice.issue.ai.service.InvestigationEvidenceFactory;
+import com.neversolvetwice.knowledge.dto.KnowledgeInvestigationSearchResult;
+import com.neversolvetwice.knowledge.model.KnowledgeSearchMode;
+import com.neversolvetwice.knowledge.service.KnowledgeRetrievalService;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -11,6 +19,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Service;
 
+import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.ScheduledFuture;
@@ -25,20 +34,28 @@ public class IssueAnalysisExecutionService {
 
     private static final String FAILURE_MESSAGE = "AI analysis could not be completed. Please try again.";
 
+    private static final int MAX_INVESTIGATION_RESULTS = 8;
+
     private final IssueAnalysisLifecycleService lifecycleService;
     private final IssueAnalysisHeartbeatService heartbeatService;
     private final ChatModelPort chatModelPort;
+    private final KnowledgeRetrievalService knowledgeRetrievalService;
+    private final InvestigationEvidenceFactory evidenceFactory;
     private final ObjectMapper objectMapper;
 
     public IssueAnalysisExecutionService(
             IssueAnalysisLifecycleService lifecycleService,
             IssueAnalysisHeartbeatService heartbeatService,
             ChatModelPort chatModelPort,
+            KnowledgeRetrievalService knowledgeRetrievalService,
+            InvestigationEvidenceFactory evidenceFactory,
             ObjectMapper objectMapper) {
 
         this.lifecycleService = lifecycleService;
         this.heartbeatService = heartbeatService;
         this.chatModelPort = chatModelPort;
+        this.knowledgeRetrievalService = knowledgeRetrievalService;
+        this.evidenceFactory = evidenceFactory;
         this.objectMapper = objectMapper;
     }
 
@@ -100,16 +117,38 @@ public class IssueAnalysisExecutionService {
 
             try {
 
-                IssueAnalysisResult result = Objects.requireNonNull(
-                        chatModelPort.analyze(input),
+                KnowledgeInvestigationSearchResult searchResult = knowledgeRetrievalService
+                        .searchForInvestigationWithMode(
+                                claimedAnalysis.organizationId(),
+                                claimedAnalysis.projectId(),
+                                claimedAnalysis.requestedBy(),
+                                buildInvestigationQuery(input),
+                                input.component(),
+                                null,
+                                MAX_INVESTIGATION_RESULTS);
+
+                List<InvestigationEvidence> evidence = searchResult.results()
+                        .stream()
+                        .map(knowledge -> evidenceFactory.create(input, knowledge))
+                        .toList();
+
+                KnowledgeRetrievalMode retrievalMode = mapRetrievalMode(searchResult.mode());
+
+                IssueAnalysisResult analysisResult = Objects.requireNonNull(
+                        chatModelPort.analyze(input, evidence),
                         "AI analysis result must not be null");
 
-                serializedResult = objectMapper.writeValueAsString(result);
+                IssueInvestigationReport report = IssueInvestigationReport.create(
+                        analysisResult,
+                        retrievalMode,
+                        evidence);
+
+                serializedResult = objectMapper.writeValueAsString(report);
 
             } catch (Exception exception) {
 
                 log.error(
-                        "AI analysis failed. analysisId={}, durationMs={}",
+                        "AI investigation failed. analysisId={}, durationMs={}",
                         analysisId,
                         elapsedMillis(startedAtNanos),
                         exception);
@@ -125,7 +164,7 @@ public class IssueAnalysisExecutionService {
                     serializedResult);
 
             log.info(
-                    "AI analysis completed successfully. analysisId={}, durationMs={}",
+                    "AI investigation completed successfully. analysisId={}, durationMs={}",
                     analysisId,
                     elapsedMillis(startedAtNanos));
 
@@ -133,6 +172,45 @@ public class IssueAnalysisExecutionService {
 
             heartbeat.cancel(false);
         }
+    }
+
+    private String buildInvestigationQuery(IssueAnalysisInput input) {
+
+        StringBuilder query = new StringBuilder()
+                .append("Title: ")
+                .append(input.title())
+                .append("\nDescription: ")
+                .append(input.description());
+
+        appendIfPresent(query, "Component", input.component());
+        appendIfPresent(query, "Error signature", input.errorSignature());
+        appendIfPresent(query, "Environment", input.environment());
+        appendIfPresent(query, "Affected version", input.affectedVersion());
+
+        return query.toString();
+    }
+
+    private void appendIfPresent(
+            StringBuilder query,
+            String label,
+            String value) {
+
+        if (value != null && !value.isBlank()) {
+            query.append("\n")
+                    .append(label)
+                    .append(": ")
+                    .append(value.trim());
+        }
+    }
+
+    private KnowledgeRetrievalMode mapRetrievalMode(KnowledgeSearchMode mode) {
+
+        return switch (Objects.requireNonNull(
+                mode,
+                "Knowledge search mode cannot be null")) {
+            case HYBRID -> KnowledgeRetrievalMode.HYBRID;
+            case LEXICAL -> KnowledgeRetrievalMode.LEXICAL;
+        };
     }
 
     private void failAnalysis(

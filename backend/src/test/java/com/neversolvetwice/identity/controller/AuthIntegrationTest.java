@@ -279,16 +279,19 @@ class AuthIntegrationTest {
                                 .isEqualTo(HttpStatus.CONFLICT);
 
                 assertThat(secondResponse.getBody()).isNotNull();
-                assertThat(secondResponse.getBody().get("status")).isEqualTo(409);
+                assertThat(secondResponse.getBody().get("code")).isEqualTo("CONFLICT");
         }
 
         @Test
         void shouldReturn400ForInvalidOrganizationSlug() {
                 Map<String, String> user = registerAndLogin();
 
+                String expectedCorrelationId = "invalid-org-slug-123";
+
                 HttpHeaders headers = new HttpHeaders();
                 headers.setBearerAuth(user.get("accessToken"));
                 headers.setContentType(MediaType.APPLICATION_JSON);
+                headers.set("X-Correlation-ID", expectedCorrelationId);
 
                 HttpEntity<Map<String, String>> request = new HttpEntity<>(
                                 Map.of(
@@ -305,12 +308,29 @@ class AuthIntegrationTest {
                 assertThat(response.getStatusCode())
                                 .isEqualTo(HttpStatus.BAD_REQUEST);
 
-                assertThat(response.getBody()).isNotNull();
-                assertThat(response.getBody().get("status")).isEqualTo(400);
+                assertThat(response.getHeaders().getFirst("X-Correlation-ID"))
+                                .isEqualTo(expectedCorrelationId);
 
-                assertThat(response.getBody().get("validationErrors"))
+                assertThat(response.getBody()).isNotNull();
+
+                assertThat(response.getBody())
+                                .containsKeys("code", "message", "correlationId", "fieldErrors");
+
+                assertThat(response.getBody().get("code"))
+                                .isEqualTo("BAD_REQUEST");
+
+                assertThat(response.getBody().get("message"))
+                                .isEqualTo("Request validation failed.");
+
+                assertThat(response.getBody().get("correlationId"))
+                                .isEqualTo(expectedCorrelationId);
+
+                assertThat(response.getBody().get("fieldErrors"))
                                 .asInstanceOf(InstanceOfAssertFactories.MAP)
                                 .containsKey("slug");
+
+                assertThat(response.getBody())
+                                .doesNotContainKeys("timestamp", "status", "error", "path", "validationErrors");
         }
 
         @Test
@@ -326,7 +346,7 @@ class AuthIntegrationTest {
                                 .isEqualTo(HttpStatus.UNAUTHORIZED);
 
                 assertThat(response.getBody()).isNotNull();
-                assertThat(response.getBody().get("status")).isEqualTo(401);
+                assertThat(response.getBody().get("code")).isEqualTo("UNAUTHORIZED");
         }
 
         private Map<String, String> registerAndLogin() {
@@ -367,39 +387,10 @@ class AuthIntegrationTest {
         @Test
         void shouldReturnStructured401WhenAccessTokenIsMissing() {
 
-                ResponseEntity<Map> response = restTemplate.getForEntity(
-                                "/api/v1/auth/me",
-                                Map.class);
-
-                assertThat(response.getStatusCode())
-                                .isEqualTo(HttpStatus.UNAUTHORIZED);
-
-                assertThat(response.getBody()).isNotNull();
-
-                assertThat(response.getBody())
-                                .containsKeys(
-                                                "timestamp",
-                                                "status",
-                                                "error",
-                                                "message",
-                                                "path",
-                                                "validationErrors");
-
-                assertThat(response.getBody().get("status"))
-                                .isEqualTo(401);
-
-                assertThat(response.getBody().get("error"))
-                                .isEqualTo("Unauthorized");
-
-                assertThat(response.getBody().get("path"))
-                                .isEqualTo("/api/v1/auth/me");
-        }
-
-        @Test
-        void shouldReturnStructured401WhenAccessTokenIsInvalid() {
+                String expectedCorrelationId = "auth-test-correlation-123";
 
                 HttpHeaders headers = new HttpHeaders();
-                headers.setBearerAuth("this-is-not-a-valid-jwt");
+                headers.set("X-Correlation-ID", expectedCorrelationId);
 
                 ResponseEntity<Map> response = restTemplate.exchange(
                                 "/api/v1/auth/me",
@@ -410,22 +401,66 @@ class AuthIntegrationTest {
                 assertThat(response.getStatusCode())
                                 .isEqualTo(HttpStatus.UNAUTHORIZED);
 
+                // Verify the correlation ID is returned as an HTTP header.
+                assertThat(response.getHeaders().getFirst("X-Correlation-ID"))
+                                .isEqualTo(expectedCorrelationId);
+
+                // Verify the structured error response.
                 assertThat(response.getBody()).isNotNull();
 
                 assertThat(response.getBody())
-                                .containsKeys(
-                                                "timestamp",
-                                                "status",
-                                                "error",
-                                                "message",
-                                                "path",
-                                                "validationErrors");
+                                .containsKeys("code", "message", "correlationId");
 
-                assertThat(response.getBody().get("status"))
-                                .isEqualTo(401);
+                assertThat(response.getBody().get("code"))
+                                .isEqualTo("UNAUTHORIZED");
 
-                assertThat(response.getBody().get("error"))
-                                .isEqualTo("Unauthorized");
+                assertThat(response.getBody().get("message"))
+                                .isEqualTo("Authentication is required or the access token is invalid.");
+
+                assertThat(response.getBody().get("correlationId"))
+                                .isEqualTo(expectedCorrelationId);
+
+                assertThat(response.getBody())
+                                .doesNotContainKeys("timestamp", "status", "error", "path", "validationErrors");
+        }
+
+        @Test
+        void shouldReturnStructured401WhenAccessTokenIsInvalid() {
+
+                String expectedCorrelationId = "auth-invalid-token-123";
+
+                HttpHeaders headers = new HttpHeaders();
+                headers.setBearerAuth("invalid-access-token");
+                headers.set("X-Correlation-ID", expectedCorrelationId);
+
+                ResponseEntity<Map> response = restTemplate.exchange(
+                                "/api/v1/auth/me",
+                                HttpMethod.GET,
+                                new HttpEntity<>(headers),
+                                Map.class);
+
+                assertThat(response.getStatusCode())
+                                .isEqualTo(HttpStatus.UNAUTHORIZED);
+
+                assertThat(response.getHeaders().getFirst("X-Correlation-ID"))
+                                .isEqualTo(expectedCorrelationId);
+
+                assertThat(response.getBody()).isNotNull();
+
+                assertThat(response.getBody())
+                                .containsKeys("code", "message", "correlationId");
+
+                assertThat(response.getBody().get("code"))
+                                .isEqualTo("UNAUTHORIZED");
+
+                assertThat(response.getBody().get("message"))
+                                .isEqualTo("Authentication is required or the access token is invalid.");
+
+                assertThat(response.getBody().get("correlationId"))
+                                .isEqualTo(expectedCorrelationId);
+
+                assertThat(response.getBody())
+                                .doesNotContainKeys("timestamp", "status", "error", "path", "validationErrors");
         }
 
         @Test
@@ -455,7 +490,7 @@ class AuthIntegrationTest {
                                 .isEqualTo(HttpStatus.CONFLICT);
 
                 assertThat(secondResponse.getBody()).isNotNull();
-                assertThat(secondResponse.getBody().get("status")).isEqualTo(409);
+                assertThat(secondResponse.getBody().get("code")).isEqualTo("CONFLICT");
         }
 
         @Test
@@ -473,8 +508,8 @@ class AuthIntegrationTest {
                                 .isEqualTo(HttpStatus.BAD_REQUEST);
 
                 assertThat(response.getBody()).isNotNull();
-                assertThat(response.getBody().get("status")).isEqualTo(400);
-                assertThat(response.getBody().get("validationErrors"))
+                assertThat(response.getBody().get("code")).isEqualTo("BAD_REQUEST");
+                assertThat(response.getBody().get("fieldErrors"))
                                 .asInstanceOf(InstanceOfAssertFactories.MAP)
                                 .containsKey("email");
         }
@@ -494,7 +529,7 @@ class AuthIntegrationTest {
                                 .isEqualTo(HttpStatus.BAD_REQUEST);
 
                 assertThat(response.getBody()).isNotNull();
-                assertThat(response.getBody().get("validationErrors"))
+                assertThat(response.getBody().get("fieldErrors"))
                                 .asInstanceOf(InstanceOfAssertFactories.MAP)
                                 .containsKey("password");
         }
@@ -607,15 +642,11 @@ class AuthIntegrationTest {
 
                 assertThat(blockedResponse.getBody()).isNotNull();
 
-                assertThat(blockedResponse.getBody().get("status"))
-                                .isEqualTo(429);
+                assertThat(blockedResponse.getBody().get("code")).isEqualTo("TOO_MANY_REQUESTS");
 
-                assertThat(blockedResponse.getBody().get("error"))
-                                .isEqualTo("Too Many Requests");
+                assertThat(blockedResponse.getBody().get("code")).isEqualTo("TOO_MANY_REQUESTS");
 
-                assertThat(blockedResponse.getBody().get("path"))
-                                .isEqualTo("/api/v1/auth/login");
-        }
+                }
 
         private String createOrganization(Map<String, String> user) {
                 String slug = "test-org-" + UUID.randomUUID();
@@ -754,7 +785,7 @@ class AuthIntegrationTest {
                                 .isEqualTo(HttpStatus.CONFLICT);
 
                 assertThat(secondResponse.getBody()).isNotNull();
-                assertThat(secondResponse.getBody().get("status")).isEqualTo(409);
+                assertThat(secondResponse.getBody().get("code")).isEqualTo("CONFLICT");
         }
 
         @Test
@@ -774,7 +805,7 @@ class AuthIntegrationTest {
                                 .isEqualTo(HttpStatus.FORBIDDEN);
 
                 assertThat(response.getBody()).isNotNull();
-                assertThat(response.getBody().get("status")).isEqualTo(403);
+                assertThat(response.getBody().get("code")).isEqualTo("FORBIDDEN");
         }
 
         @Test
@@ -807,7 +838,7 @@ class AuthIntegrationTest {
                                 .isEqualTo(HttpStatus.FORBIDDEN);
 
                 assertThat(response.getBody()).isNotNull();
-                assertThat(response.getBody().get("status")).isEqualTo(403);
+                assertThat(response.getBody().get("code")).isEqualTo("FORBIDDEN");
         }
 
         private ResponseEntity<List> getProjects(
@@ -910,7 +941,7 @@ class AuthIntegrationTest {
 
                 assertThat(response.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
                 assertThat(response.getBody()).isNotNull();
-                assertThat(response.getBody().get("status")).isEqualTo(403);
+                assertThat(response.getBody().get("code")).isEqualTo("FORBIDDEN");
         }
 
         @Test
@@ -939,7 +970,7 @@ class AuthIntegrationTest {
 
                 assertThat(response.getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
                 assertThat(response.getBody()).isNotNull();
-                assertThat(response.getBody().get("status")).isEqualTo(401);
+                assertThat(response.getBody().get("code")).isEqualTo("UNAUTHORIZED");
         }
 
         private void addOrganizationMembership(
@@ -1170,7 +1201,7 @@ class AuthIntegrationTest {
 
                 assertThat(response.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
                 assertThat(response.getBody()).isNotNull();
-                assertThat(response.getBody().get("status")).isEqualTo(403);
+                assertThat(response.getBody().get("code")).isEqualTo("FORBIDDEN");
         }
 
         @Test
@@ -1202,7 +1233,7 @@ class AuthIntegrationTest {
 
                 assertThat(response.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
                 assertThat(response.getBody()).isNotNull();
-                assertThat(response.getBody().get("status")).isEqualTo(403);
+                assertThat(response.getBody().get("code")).isEqualTo("FORBIDDEN");
         }
 
         @Test
@@ -1258,7 +1289,7 @@ class AuthIntegrationTest {
 
                 assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
                 assertThat(response.getBody()).isNotNull();
-                assertThat(response.getBody().get("status")).isEqualTo(409);
+                assertThat(response.getBody().get("code")).isEqualTo("CONFLICT");
 
                 Integer membershipCount = jdbcTemplate.queryForObject(
                                 """
@@ -1300,7 +1331,7 @@ class AuthIntegrationTest {
 
                 assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
                 assertThat(response.getBody()).isNotNull();
-                assertThat(response.getBody().get("status")).isEqualTo(409);
+                assertThat(response.getBody().get("code")).isEqualTo("CONFLICT");
         }
 
         @Test
@@ -1330,7 +1361,7 @@ class AuthIntegrationTest {
 
                 assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
                 assertThat(response.getBody()).isNotNull();
-                assertThat(response.getBody().get("status")).isEqualTo(409);
+                assertThat(response.getBody().get("code")).isEqualTo("CONFLICT");
         }
 
         @Test
@@ -1359,7 +1390,7 @@ class AuthIntegrationTest {
 
                 assertThat(response.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
                 assertThat(response.getBody()).isNotNull();
-                assertThat(response.getBody().get("status")).isEqualTo(404);
+                assertThat(response.getBody().get("code")).isEqualTo("NOT_FOUND");
         }
 
         @Test
@@ -1386,7 +1417,7 @@ class AuthIntegrationTest {
 
                 assertThat(response.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
                 assertThat(response.getBody()).isNotNull();
-                assertThat(response.getBody().get("status")).isEqualTo(403);
+                assertThat(response.getBody().get("code")).isEqualTo("FORBIDDEN");
         }
 
         @Test
@@ -1448,7 +1479,7 @@ class AuthIntegrationTest {
 
                 assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
                 assertThat(response.getBody()).isNotNull();
-                assertThat(response.getBody().get("status")).isEqualTo(400);
+                assertThat(response.getBody().get("code")).isEqualTo("BAD_REQUEST");
 
                 Integer membershipCount = jdbcTemplate.queryForObject(
                                 """
