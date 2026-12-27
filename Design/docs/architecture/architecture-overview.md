@@ -1,82 +1,395 @@
-# Architecture Overview
+# Never Solve It Twice — Architecture Overview
 
-**Status:** Revised v0.4.0 proposal
+**Document status:** Implementation-aligned
+**Last reviewed:** 2026-12-27
+**Version:** 0.6.0
 
-## 1. Architecture decision
+## 1. Purpose
 
-Build a **modular monolith** with a synchronous REST API, durable asynchronous jobs, and a provider-neutral AI boundary. PostgreSQL is the authoritative store for domain state and the initial retrieval engine. `pgvector` stores embeddings alongside relational knowledge metadata; PostgreSQL full-text search supplies lexical matching.
+Never Solve It Twice is a developer-support memory system that helps engineering teams preserve verified solutions to recurring technical problems and reuse that knowledge during future investigations.
 
-Do not introduce a separate vector database for the first release. It would add another service, network boundary, backup/restore path, authorization integration, and operational failure mode before workload evidence exists.
+The system combines:
 
-## 2. Technology baseline
+- Structured issue and resolution records.
+- Human-reviewed, project-scoped engineering knowledge.
+- Verification-backed knowledge publication.
+- Hybrid knowledge retrieval using PostgreSQL full-text search and pgvector.
+- Bounded AI-assisted issue investigation using Sarvam AI.
+- Durable background processing for analysis and knowledge indexing.
 
-| Concern | Initial choice | Notes |
-|---|---|---|
-| Backend | Java 21, Spring Boot 3.x, Maven | Modular package-by-feature design |
-| API | Spring MVC REST, JSON, OpenAPI | Version `/api/v1` |
-| Persistence | PostgreSQL, Spring Data JPA/JDBC | Relational source of truth |
-| Vector search | PostgreSQL 16/17 + pgvector >= 0.8.0 | Verify exact image and iterative HNSW scans in CI |
-| Lexical search | PostgreSQL full-text search | Combine with vector and metadata filters |
-| Migrations | Flyway | Extension and schema migrations tracked |
-| Security | Spring Security, application-managed auth, JWT | Rotating opaque refresh tokens; Argon2id password hashes |
-| AI | Gemini cloud API; Ollama local | Replaceable `ChatModelPort`; embedding provider selected separately |
-| Frontend | Next.js, React, TypeScript | API-driven UI |
-| Local runtime | Docker Compose | App, PostgreSQL, optional local model mock |
-| Demo deployment | Single app deployment + PostgreSQL | EC2 is an option, not a requirement |
+The objective is not to replace developers or create an autonomous coding agent. It is to reduce repeated investigation by making previously verified engineering knowledge discoverable and useful.
 
-Exact dependency versions, image digest, embedding model/dimensions, and provider contracts remain validation tasks; the database target and chat-provider direction are selected.
+## 2. Architectural Principles
 
-## 3. High-level components
+### 2.1 Modular monolith
 
-1. **Web client:** issue intake, result view, resolution form, knowledge center, review queue.
-2. **API/security layer:** authentication, request validation, authorization, rate limiting, response mapping.
-3. **Organization/project module:** memberships and access policy.
-4. **Issue module:** issue lifecycle and issue context.
-5. **Resolution module:** actual fix and verification evidence.
-6. **Knowledge module:** learning proposal, approval, status, provenance, versioning.
-7. **Retrieval module:** authorized hybrid search and applicability evaluation.
-8. **AI module:** prompt construction, redaction, LLM/embedding ports, structured output validation.
-9. **Workflow module:** execution state machine and durable job coordination.
-10. **Indexing module:** outbox consumer, embedding generation, pgvector projection and retries.
-11. **Audit/observability module:** immutable security and lifecycle events, metrics, correlation IDs.
+The backend is implemented as a modular Spring Boot application.
 
-## 4. Agent model: bounded capabilities, not autonomous actors
+Domain responsibilities are separated into modules while sharing one deployable application and a PostgreSQL database.
 
-- Retrieval Agent: query normalization, candidate retrieval, applicability analysis.
-- Debugging Agent: hypotheses and investigation plan; no direct system mutation.
-- Learning Agent: drafts knowledge from a verified resolution; cannot approve it.
-- Workflow Orchestrator: deterministic state machine that invokes these capabilities and persists progress.
+The current backend uses:
 
-These can be ordinary Spring services with clear interfaces. Do not create separate agent processes or let an LLM choose arbitrary tools in MVP.
+- Java 21.
+- Spring Boot 3.5.x.
+- Maven.
+- PostgreSQL 17.
+- Flyway database migrations.
+- Spring Data JPA.
+- Testcontainers for integration testing.
 
-## 5. Knowledge lifecycle and indexing
+### 2.2 PostgreSQL as the source of truth
 
-PostgreSQL owns the canonical learning and approval state. On approval, one database transaction updates the learning state and inserts an outbox event. A worker claims the event, creates an embedding through the configured embedding provider, and upserts the searchable projection into a pgvector-backed table. The relational learning remains authoritative. Retrieval joins/filter-checks approved, non-superseded, non-revoked learnings; an index row alone never grants visibility.
+PostgreSQL stores the system's authoritative data, including:
 
-## 6. Retrieval pipeline
+- Identity and organization membership.
+- Projects and project membership.
+- Issues and resolutions.
+- Verification records.
+- Learning proposals and review history.
+- Issue-analysis jobs and their results.
+- Outbox events and indexing state.
+- Knowledge embeddings.
 
-1. Authenticate caller and resolve organization/project permissions.
-2. Validate project selection and issue context.
-3. Redact sensitive content before model/embedding calls.
-4. Build search query and metadata constraints.
-5. Run lexical + vector candidate search with tenant/project predicates in SQL.
-6. Merge/rerank a bounded candidate set.
-7. Evaluate applicability using component, error signature, root cause, version, environment, preconditions, and known limitations.
-8. Return top candidates with source, verification, confidence band, differences, and abstention reasons.
+PostgreSQL full-text search and pgvector support knowledge retrieval. A separate vector database is not required by the current architecture.
 
-## 7. Provider boundary
+### 2.3 Explicit authorization boundaries
 
-Define application-owned interfaces for embeddings and optional LLM chat. Keep the initial retrieval index in PostgreSQL. If scale or workload later justifies Qdrant/Meko/another store, add an adapter and migration/reconciliation plan. The abstraction does not make migration free: embeddings, filters, consistency, deletion, and authorization behavior must be revalidated.
+Organization membership does not automatically grant access to every project in that organization.
 
-## 8. Key trade-offs
+Operations involving project knowledge must validate the relevant organization, project, and user membership.
 
-- pgvector simplifies MVP operations and keeps metadata filtering close to canonical data.
-- A dedicated vector engine may offer specialized indexing or scale characteristics later, but adds operational and consistency costs now.
-- Hybrid search improves recall for exact error strings while vector search helps paraphrases.
-- Human approval and verification add friction but prevent untrusted AI output from polluting shared memory.
-- Async indexing means newly approved knowledge may have a short indexing delay; API must expose `PENDING`/`PROCESSING` until searchable.
+Background investigation processing retains the original requester's identity and uses it when performing project-scoped retrieval. Background execution must not bypass normal authorization rules.
 
+### 2.4 Human-controlled knowledge lifecycle
 
-## Locked integration and access decisions
+AI-generated investigation results are advisory.
 
-Application-managed authentication; explicit organization/project roles with an independent project `can_review` capability; project-only knowledge visibility; Gemini cloud inference and Ollama local development behind replaceable provider ports. PostgreSQL 16/17 + pgvector >= 0.8.0 is the target. Verification evidence is text/reference metadata only; retention defaults and user PII tombstoning are specified in database-design.md and security-design.md.
+The system does not allow the AI model to:
+
+- Verify or resolve issues.
+- Approve or publish learning proposals.
+- Modify source code.
+- Execute shell commands.
+- Deploy applications.
+- Access arbitrary URLs or invoke arbitrary tools.
+
+Knowledge publication remains governed by the existing verification and human-review workflows.
+
+## 3. Backend Capabilities
+
+The following capabilities are implemented in the backend.
+
+### 3.1 Identity and access
+
+The identity module provides registration, login, access-token authentication, refresh-token rotation, and logout.
+
+Organization and project membership determine which resources a user can access.
+
+Role-based permissions distinguish ordinary project participation from review and administrative responsibilities.
+
+### 3.2 Issue and resolution lifecycle
+
+The issue module supports recording and retrieving project issues and their associated analysis and resolution information.
+
+Resolution and verification are separate lifecycle concerns. A recorded resolution is not automatically equivalent to a verified resolution.
+
+Verification outcomes are represented explicitly, preserving the distinction between successful verification, failed verification, and withdrawn resolutions.
+
+### 3.3 Learning proposals and review
+
+Verified engineering knowledge can be converted into learning proposals.
+
+The knowledge lifecycle includes:
+
+- Proposal creation.
+- Human review.
+- Approval or rejection.
+- Revision tracking.
+- Asynchronous indexing.
+- Indexing status tracking.
+
+Only approved knowledge whose current revision has been successfully indexed is eligible for normal knowledge retrieval.
+
+### 3.4 Knowledge indexing
+
+Knowledge indexing is performed asynchronously through the existing outbox and worker architecture.
+
+The indexing workflow prepares the knowledge content, obtains an embedding through the embedding boundary, and persists the resulting vector alongside its model identity and content metadata.
+
+Revision-aware indexing prevents an older revision from overwriting a newer indexed revision.
+
+Indexing status is tracked independently from the human approval lifecycle.
+
+### 3.5 Knowledge retrieval
+
+The backend supports project-scoped knowledge retrieval using:
+
+- PostgreSQL full-text search.
+- pgvector-based vector search.
+- Hybrid retrieval when embedding support is available.
+- Lexical retrieval as an investigation fallback when embeddings are disabled, incompletely configured, or the embedding adapter is unavailable.
+
+The investigation retrieval modes currently implemented are:
+
+- `HYBRID`
+- `LEXICAL`
+
+The public knowledge-search endpoint retains its existing contract and can return an unavailable-service response when embedding functionality is unavailable. The lexical fallback described here is used by the issue-investigation workflow.
+
+An empty result set is a successful retrieval operation with no matching evidence. It is not a separate retrieval mode.
+
+If an available embedding adapter throws an error while generating an embedding, that error currently propagates and the issue analysis fails. Runtime embedding exceptions do not automatically trigger lexical fallback.
+
+## 4. AI-Assisted Investigation
+
+### 4.1 Purpose and boundaries
+
+AI-assisted investigation helps developers reason about an issue using relevant, previously approved engineering knowledge.
+
+It is implemented as an extension of the existing issue-analysis workflow, not as a separate autonomous agent or independent investigation queue.
+
+The existing durable `IssueAnalysis` lifecycle remains responsible for scheduling, claiming, executing, and completing analysis jobs.
+
+### 4.2 Investigation execution
+
+The implemented execution flow is:
+
+1. A user requests issue analysis.
+2. The existing issue-analysis lifecycle queues the job.
+3. A worker claims the job and starts its heartbeat.
+4. The execution service constructs a retrieval query from the issue title, description, and available context.
+5. The retrieval service authorizes the persisted requester against the organization and project.
+6. Relevant approved and indexed knowledge is retrieved using hybrid or lexical retrieval.
+7. Retrieved knowledge is converted into bounded investigation evidence.
+8. The evidence and issue context are supplied to the configured chat model through `ChatModelPort`.
+9. The structured model result is wrapped in a versioned investigation report.
+10. The report is serialized and persisted through the existing issue-analysis completion lifecycle.
+
+Retrieval, evidence construction, model invocation, and report serialization failures cause the analysis to fail through the existing failure lifecycle.
+
+### 4.3 Investigation retrieval modes
+
+The investigation workflow records the retrieval mode used:
+
+| Mode | Meaning |
+|---|---|
+| `HYBRID` | Vector and lexical retrieval are used together. |
+| `LEXICAL` | PostgreSQL full-text retrieval is used without vector retrieval. |
+
+Lexical retrieval is selected when embedding functionality is disabled, incompletely configured, or no embedding adapter is available.
+
+An embedding-generation exception from an available adapter is not currently treated as an automatic fallback condition.
+
+### 4.4 Deterministic applicability evaluation
+
+Retrieved knowledge is evaluated against the current issue before it is supplied as investigation evidence.
+
+The evaluator currently produces these outcomes:
+
+- `SUPPORTING`
+- `RELATED`
+- `NOT_APPLICABLE`
+- `UNKNOWN`
+
+The current rules are deliberately limited:
+
+- A different nonblank component is classified as `RELATED`.
+- Missing component information can result in `UNKNOWN`.
+- When both issue and knowledge version information are available, a nonmatching issue version can result in `NOT_APPLICABLE`.
+- Missing issue-version information can result in `UNKNOWN`.
+- Knowledge without specified affected versions can be classified as `SUPPORTING` when the component checks do not contradict it.
+- Matching component and version information can be classified as `SUPPORTING`.
+
+These outcomes are deterministic application logic. They are not model-generated decisions.
+
+The evaluator does not currently perform comprehensive error-signature or environment matching.
+
+### 4.5 Bounded investigation evidence
+
+The evidence factory converts retrieved knowledge into structured evidence records.
+
+Each `InvestigationEvidence` record contains:
+
+- Learning ID.
+- Knowledge revision.
+- Applicability outcome and explanation.
+- Problem description.
+- Symptoms.
+- Component.
+- Root cause.
+- Resolution steps.
+- Preconditions.
+- Affected versions.
+- Verification information.
+- Limitations.
+- Rollback information.
+- Tags.
+
+The evidence collection is bounded by the investigation retrieval limit.
+
+The model receives the evidence as contextual input. Although learning IDs and revisions are included in that context, the current output schema does not provide explicit claim-to-evidence references or validate every generated claim against an evidence identifier.
+
+### 4.6 Versioned investigation report
+
+The analysis result is persisted as a versioned report.
+
+The current report contains:
+
+- `schemaVersion`
+- `analysis`
+- `retrievalMode`
+- `evidence`
+
+The current schema version is `1`.
+
+The nested `analysis` object contains the structured model result:
+
+- Summary.
+- Probable root cause.
+- Contributing factors.
+- Investigation steps.
+- Suggested fixes.
+- Confidence.
+
+An illustrative report is:
+
+```json
+{
+  "schemaVersion": 1,
+  "analysis": {
+    "summary": "Example investigation summary",
+    "probableRootCause": "Example probable root cause",
+    "contributingFactors": [],
+    "investigationSteps": [],
+    "suggestedFixes": [],
+    "confidence": 0.92
+  },
+  "retrievalMode": "HYBRID",
+  "evidence": []
+}
+```
+
+Provider and model metadata are maintained in the existing issue-analysis fields rather than being required fields inside this report structure.
+
+The existing API response continues to expose the serialized result through its `result` field.
+
+## 5. AI Provider Architecture
+
+### 5.1 Chat model boundary
+
+The application uses `ChatModelPort` as the boundary between investigation orchestration and chat-model providers.
+
+The investigation execution service supplies the issue input and retrieved evidence through this boundary.
+
+Provider-specific HTTP requests and response parsing remain inside adapter implementations.
+
+### 5.2 Implemented chat providers
+
+The backend currently contains:
+
+- `SarvamChatModelAdapter`
+- `OpenAiCompatibleChatModelAdapter`
+
+The Sarvam adapter is configured through application properties and uses the Sarvam chat-completions HTTP endpoint.
+
+The current hackathon configuration uses:
+
+- Provider: `sarvam`
+- Model: `sarvam-105b`
+- Base URL: `https://api.sarvam.ai/v2`
+
+The adapter uses the `api-subscription-key` authentication header and requests structured JSON output using the existing six-field analysis schema.
+
+The OpenAI-compatible adapter remains available as an alternative provider implementation.
+
+Provider selection is configuration-driven. API credentials are supplied through environment configuration and must not be committed to source control.
+
+### 5.3 Embedding boundary
+
+Knowledge embeddings use a separate `EmbeddingPort`.
+
+The chat-model provider and embedding provider are independent configuration concerns. Selecting Sarvam for chat reasoning does not imply that Sarvam is used for embeddings.
+
+The current embedding adapter uses an OpenAI-compatible embedding API.
+
+This separation allows the chat and embedding implementations to evolve independently.
+
+## 6. Background Processing
+
+The backend uses durable asynchronous processing for long-running operations.
+
+### 6.1 Issue analysis
+
+Issue analysis uses the existing job lifecycle, worker claim mechanism, and lease/heartbeat behavior.
+
+The investigation workflow executes inside this lifecycle rather than introducing a second queue.
+
+### 6.2 Knowledge indexing
+
+Knowledge indexing uses the transactional outbox pattern.
+
+Domain changes and their corresponding outbox events are persisted so that indexing can be performed asynchronously.
+
+The indexing worker claims events, processes the relevant knowledge revision, and updates indexing state.
+
+Revision-aware persistence prevents stale indexing work from replacing newer knowledge.
+
+## 7. Data Ownership and Visibility
+
+Knowledge is scoped to its organization and project.
+
+Project membership is required for project-level knowledge operations. Organization-level administrative privileges alone do not automatically grant project access.
+
+Knowledge retrieval is restricted to the authorized project and to eligible approved, indexed knowledge.
+
+The database remains the authoritative source for lifecycle state, approval history, verification information, and indexing state.
+
+The vector representation is an additional retrieval structure, not a replacement for the canonical knowledge record.
+
+## 8. Current Architecture and Future Work
+
+### 8.1 Implemented
+
+- Modular Spring Boot backend.
+- PostgreSQL-backed identity, organization, project, issue, and knowledge domains.
+- Authentication and refresh-token lifecycle.
+- Issue and resolution verification workflows.
+- Human-reviewed learning proposals.
+- Transactional outbox-based knowledge indexing.
+- PostgreSQL full-text and pgvector retrieval.
+- Separate chat and embedding provider boundaries.
+- Sarvam chat-model adapter.
+- OpenAI-compatible chat and embedding adapters.
+- Durable issue-analysis execution.
+- Requester-authorized investigation retrieval.
+- Lexical fallback for specified embedding-unavailable conditions.
+- Deterministic knowledge applicability evaluation.
+- Structured investigation evidence.
+- Versioned investigation report persistence.
+
+### 8.2 Future work
+
+The following are not claimed as completed capabilities:
+
+- Frontend application and user-facing investigation experience.
+- Saaras speech integration.
+- More comprehensive applicability evaluation using error signatures and environment information.
+- Explicit model-generated evidence references and claim-to-evidence validation.
+- Lexical fallback when an available embedding provider throws a runtime exception.
+- Additional provider implementations and provider-specific operational hardening.
+- Sensitive-data redaction and broader prompt-safety controls where not already implemented.
+- Expanded observability, usage telemetry, and operational reporting.
+- Deployment automation and production infrastructure hardening.
+- External developer-tool integrations.
+
+Future work must preserve the existing authorization, human-review, verification, and AI-advisory boundaries.
+
+## 9. Architectural Summary
+
+Never Solve It Twice is a modular developer-support memory system built around PostgreSQL-backed engineering knowledge.
+
+Verified and approved knowledge is indexed asynchronously and retrieved within project authorization boundaries. During issue investigation, the existing durable analysis workflow retrieves relevant knowledge, evaluates applicability deterministically, constructs bounded evidence, and invokes a configured chat model through a provider-independent port.
+
+Sarvam AI provides the current hackathon reasoning integration. The resulting structured analysis is persisted with its retrieval mode and evidence in a versioned report.
+
+The system assists developers with investigation while keeping verification, approval, and engineering decisions under human control.
