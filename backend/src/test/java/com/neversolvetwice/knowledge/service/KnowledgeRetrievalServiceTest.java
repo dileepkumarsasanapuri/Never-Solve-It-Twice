@@ -249,7 +249,7 @@ class KnowledgeRetrievalServiceTest {
         when(embeddingPortProvider.getIfAvailable())
                 .thenReturn(embeddingPort);
 
-        when(embeddingPort.embed("premium calculation"))
+        when(embeddingPort.embed("task: search result | query: premium calculation"))
                 .thenReturn(new EmbeddingResult(List.of(1.0, 0.0, 0.0)));
 
         when(embeddingPort.providerName()).thenReturn("test");
@@ -281,7 +281,7 @@ class KnowledgeRetrievalServiceTest {
 
         assertEquals(expected, actual);
 
-        verify(embeddingPort).embed("premium calculation");
+        verify(embeddingPort).embed("task: search result | query: premium calculation");
 
         org.mockito.ArgumentCaptor<float[]> vectorCaptor = org.mockito.ArgumentCaptor.forClass(float[].class);
 
@@ -320,6 +320,30 @@ class KnowledgeRetrievalServiceTest {
 
         assertEquals(HttpStatus.BAD_REQUEST, exception.getStatusCode());
 
+        verifyNoInteractions(knowledgeRetrievalRepository);
+    }
+
+    @Test
+    void shouldRejectInvalidPaginationInSemanticSearchBeforeCallingEmbeddingProvider() {
+        when(projectMembershipRepository
+                .existsByProjectIdAndUserId(projectId, userId))
+                .thenReturn(true);
+
+        ResponseStatusException exception = assertThrows(
+                ResponseStatusException.class,
+                () -> service.search(
+                        organizationId,
+                        projectId,
+                        userId,
+                        "premium calculation",
+                        null,
+                        null,
+                        -1,
+                        10));
+
+        assertEquals(HttpStatus.BAD_REQUEST, exception.getStatusCode());
+
+        verifyNoInteractions(embeddingPortProvider);
         verifyNoInteractions(knowledgeRetrievalRepository);
     }
 
@@ -669,7 +693,7 @@ class KnowledgeRetrievalServiceTest {
         when(embeddingPortProvider.getIfAvailable())
                 .thenReturn(embeddingPort);
 
-        when(embeddingPort.embed("premium calculation"))
+        when(embeddingPort.embed("task: search result | query: premium calculation"))
                 .thenReturn(new EmbeddingResult(List.of(1.0, 0.0, 0.0)));
 
         when(embeddingPort.providerName()).thenReturn("test");
@@ -702,7 +726,7 @@ class KnowledgeRetrievalServiceTest {
 
         assertEquals(expected.getContent(), actual);
 
-        verify(embeddingPort).embed("premium calculation");
+        verify(embeddingPort).embed("task: search result | query: premium calculation");
 
         verify(knowledgeRetrievalRepository).search(
                 eq(organizationId),

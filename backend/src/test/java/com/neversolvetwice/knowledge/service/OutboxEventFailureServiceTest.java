@@ -96,21 +96,20 @@ class OutboxEventFailureServiceTest {
 
                 service.handleFailure(claimedEvent, ERROR_CATEGORY);
 
+                ArgumentCaptor<Instant> failureTime = ArgumentCaptor.forClass(Instant.class);
                 ArgumentCaptor<Instant> retryTime = ArgumentCaptor.forClass(Instant.class);
 
                 verify(event).scheduleRetry(
                                 eq(LEASE_OWNER),
-                                any(Instant.class),
+                                failureTime.capture(),
                                 retryTime.capture(),
                                 eq(ERROR_CATEGORY));
-
-                Instant scheduledTime = retryTime.getValue();
 
                 assertEquals(
                                 Duration.ofSeconds(5),
                                 Duration.between(
-                                                scheduledTime.minusSeconds(5),
-                                                scheduledTime));
+                                                failureTime.getValue(),
+                                                retryTime.getValue()));
 
                 verify(proposal).markIndexingRetry(1);
                 verify(learningProposalRepository).saveAndFlush(proposal);

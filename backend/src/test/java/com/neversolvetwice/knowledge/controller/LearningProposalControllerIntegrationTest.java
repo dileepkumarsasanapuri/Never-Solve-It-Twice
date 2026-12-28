@@ -213,6 +213,12 @@ class LearningProposalControllerIntegrationTest {
                 return headers;
         }
 
+        private HttpHeaders createIfMatchHeaders(String accessToken, long expectedVersion) {
+                HttpHeaders headers = createAuthHeaders(accessToken);
+                headers.set("If-Match", "\"" + expectedVersion + "\"");
+                return headers;
+        }
+
         private String issueUrl(String organizationId, String projectId) {
                 return "/api/v1/organizations/" + organizationId
                                 + "/projects/" + projectId + "/issues";
@@ -398,7 +404,7 @@ class LearningProposalControllerIntegrationTest {
                                 HttpMethod.POST,
                                 new HttpEntity<>(
                                                 Map.of("comments", "Approved for retrieval test."),
-                                                createAuthHeaders(fixture.get("reviewerToken"))),
+                                                createIfMatchHeaders(fixture.get("reviewerToken"), 1L)),
                                 Map.class);
 
                 assertThat(approvalResponse.getStatusCode())
@@ -1138,7 +1144,7 @@ class LearningProposalControllerIntegrationTest {
                                 HttpMethod.POST,
                                 new HttpEntity<>(
                                                 Map.of("comments", comments),
-                                                createAuthHeaders(fixture.get("reviewerToken"))),
+                                                createIfMatchHeaders(fixture.get("reviewerToken"), 1L)),
                                 Map.class);
 
                 assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
@@ -1176,7 +1182,7 @@ class LearningProposalControllerIntegrationTest {
                                 HttpMethod.POST,
                                 new HttpEntity<>(
                                                 Map.of("comments", comments),
-                                                createAuthHeaders(fixture.get("reviewerToken"))),
+                                                createIfMatchHeaders(fixture.get("reviewerToken"), 1L)),
                                 Map.class);
 
                 assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
@@ -1212,7 +1218,7 @@ class LearningProposalControllerIntegrationTest {
                                 HttpMethod.POST,
                                 new HttpEntity<>(
                                                 Map.of("comments", "Please revise this proposal."),
-                                                createAuthHeaders(fixture.get("ownerToken"))),
+                                                createIfMatchHeaders(fixture.get("ownerToken"), 1L)),
                                 Map.class);
 
                 assertThat(response.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
@@ -1251,7 +1257,7 @@ class LearningProposalControllerIntegrationTest {
                                 HttpMethod.POST,
                                 new HttpEntity<>(
                                                 Map.of("comments", "Please revise this proposal."),
-                                                createAuthHeaders(contributor.get("accessToken"))),
+                                                createIfMatchHeaders(contributor.get("accessToken"), 1L)),
                                 Map.class);
 
                 assertThat(response.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
@@ -1273,7 +1279,7 @@ class LearningProposalControllerIntegrationTest {
                                 HttpMethod.POST,
                                 new HttpEntity<>(
                                                 Map.of("comments", "This proposal is incomplete."),
-                                                createAuthHeaders(fixture.get("reviewerToken"))),
+                                                createIfMatchHeaders(fixture.get("reviewerToken"), 0L)),
                                 Map.class);
 
                 assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
@@ -1312,7 +1318,7 @@ class LearningProposalControllerIntegrationTest {
                                 HttpMethod.POST,
                                 new HttpEntity<>(
                                                 Map.of("comments", "Please clarify the root cause."),
-                                                createAuthHeaders(fixture.get("reviewerToken"))),
+                                                createIfMatchHeaders(fixture.get("reviewerToken"), 1L)),
                                 Map.class);
 
                 ResponseEntity<List> response = restTemplate.exchange(
@@ -1346,7 +1352,7 @@ class LearningProposalControllerIntegrationTest {
                                 HttpMethod.POST,
                                 new HttpEntity<>(
                                                 Map.of("comments", "The proposed solution is incomplete."),
-                                                createAuthHeaders(fixture.get("reviewerToken"))),
+                                                createIfMatchHeaders(fixture.get("reviewerToken"), 1L)),
                                 Map.class);
 
                 ResponseEntity<List> response = restTemplate.exchange(
@@ -1413,7 +1419,7 @@ class LearningProposalControllerIntegrationTest {
                                 HttpMethod.POST,
                                 new HttpEntity<>(
                                                 Map.of("comments", "Please add more verification details."),
-                                                createAuthHeaders(fixture.get("reviewerToken"))),
+                                                createIfMatchHeaders(fixture.get("reviewerToken"), 1L)),
                                 Map.class);
 
                 jdbcTemplate.update(
@@ -1443,7 +1449,7 @@ class LearningProposalControllerIntegrationTest {
                                 HttpMethod.POST,
                                 new HttpEntity<>(
                                                 Map.of("comments", "Please clarify the root cause."),
-                                                createAuthHeaders(fixture.get("reviewerToken"))),
+                                                createIfMatchHeaders(fixture.get("reviewerToken"), 1L)),
                                 Map.class);
 
                 assertThat(firstReview.getStatusCode()).isEqualTo(HttpStatus.OK);
@@ -1468,7 +1474,7 @@ class LearningProposalControllerIntegrationTest {
                                 HttpMethod.POST,
                                 new HttpEntity<>(
                                                 Map.of("comments", "The revised solution is still incomplete."),
-                                                createAuthHeaders(fixture.get("reviewerToken"))),
+                                                createIfMatchHeaders(fixture.get("reviewerToken"), 4L)),
                                 Map.class);
 
                 assertThat(secondReview.getStatusCode()).isEqualTo(HttpStatus.OK);
@@ -1520,7 +1526,7 @@ class LearningProposalControllerIntegrationTest {
                                 HttpMethod.POST,
                                 new HttpEntity<>(
                                                 Map.of("comments", comments),
-                                                createAuthHeaders(fixture.get("reviewerToken"))),
+                                                createIfMatchHeaders(fixture.get("reviewerToken"), 1L)),
                                 Map.class);
 
                 assertThat(response.getStatusCode()).isEqualTo(HttpStatus.ACCEPTED);
@@ -1583,7 +1589,7 @@ class LearningProposalControllerIntegrationTest {
                                 HttpMethod.POST,
                                 new HttpEntity<>(
                                                 Map.of("comments", "Attempting self-approval."),
-                                                createAuthHeaders(fixture.get("ownerToken"))),
+                                                createIfMatchHeaders(fixture.get("ownerToken"), 1L)),
                                 Map.class);
 
                 assertThat(response.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
@@ -1622,7 +1628,7 @@ class LearningProposalControllerIntegrationTest {
                                 HttpMethod.POST,
                                 new HttpEntity<>(
                                                 Map.of("comments", "Attempting approval without permission."),
-                                                createAuthHeaders(contributor.get("accessToken"))),
+                                                createIfMatchHeaders(contributor.get("accessToken"), 1L)),
                                 Map.class);
 
                 assertThat(response.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
@@ -1657,7 +1663,7 @@ class LearningProposalControllerIntegrationTest {
                                         new HttpEntity<>(
                                                         Map.of("comments",
                                                                         "Approval attempted while embedding is disabled."),
-                                                        createAuthHeaders(fixture.get("reviewerToken"))),
+                                                        createIfMatchHeaders(fixture.get("reviewerToken"), 1L)),
                                         Map.class);
 
                         assertThat(response.getStatusCode())
@@ -1704,7 +1710,7 @@ class LearningProposalControllerIntegrationTest {
                                 HttpMethod.POST,
                                 new HttpEntity<>(
                                                 Map.of("comments", "Approved for concurrency test."),
-                                                createAuthHeaders(firstFixture.get("reviewerToken"))),
+                                                createIfMatchHeaders(firstFixture.get("reviewerToken"), 1L)),
                                 Map.class);
 
                 assertThat(firstApproval.getStatusCode())
@@ -1718,7 +1724,7 @@ class LearningProposalControllerIntegrationTest {
                                 HttpMethod.POST,
                                 new HttpEntity<>(
                                                 Map.of("comments", "Approved for concurrency test."),
-                                                createAuthHeaders(secondFixture.get("reviewerToken"))),
+                                                createIfMatchHeaders(secondFixture.get("reviewerToken"), 1L)),
                                 Map.class);
 
                 assertThat(secondApproval.getStatusCode())
@@ -1809,7 +1815,7 @@ class LearningProposalControllerIntegrationTest {
                                 HttpMethod.POST,
                                 new HttpEntity<>(
                                                 Map.of("comments", "Approved for lease recovery test."),
-                                                createAuthHeaders(fixture.get("reviewerToken"))),
+                                                createIfMatchHeaders(fixture.get("reviewerToken"), 1L)),
                                 Map.class);
 
                 assertThat(approval.getStatusCode()).isEqualTo(HttpStatus.ACCEPTED);
@@ -1881,7 +1887,7 @@ class LearningProposalControllerIntegrationTest {
                                 HttpMethod.POST,
                                 new HttpEntity<>(
                                                 Map.of("comments", "Approved for dead-letter test."),
-                                                createAuthHeaders(fixture.get("reviewerToken"))),
+                                                createIfMatchHeaders(fixture.get("reviewerToken"), 1L)),
                                 Map.class);
 
                 assertThat(approval.getStatusCode()).isEqualTo(HttpStatus.ACCEPTED);
@@ -2024,7 +2030,7 @@ class LearningProposalControllerIntegrationTest {
                                 HttpMethod.POST,
                                 new HttpEntity<>(
                                                 Map.of("comments", "Approved for HTTP retrieval test."),
-                                                createAuthHeaders(fixture.get("reviewerToken"))),
+                                                createIfMatchHeaders(fixture.get("reviewerToken"), 1L)),
                                 Map.class);
 
                 assertThat(approvalResponse.getStatusCode())
@@ -2090,7 +2096,7 @@ class LearningProposalControllerIntegrationTest {
                                 HttpMethod.POST,
                                 new HttpEntity<>(
                                                 Map.of("comments", "Approved for knowledge indexing."),
-                                                createAuthHeaders(approvedFixture.get("reviewerToken"))),
+                                                createIfMatchHeaders(approvedFixture.get("reviewerToken"), 1L)),
                                 Map.class);
 
                 assertThat(approvalResponse.getStatusCode())
@@ -2165,7 +2171,7 @@ class LearningProposalControllerIntegrationTest {
                                 HttpMethod.POST,
                                 new HttpEntity<>(
                                                 Map.of("comments", "Approved for retrieval."),
-                                                createAuthHeaders(fixture.get("reviewerToken"))),
+                                                createIfMatchHeaders(fixture.get("reviewerToken"), 1L)),
                                 Map.class);
 
                 assertThat(approvalResponse.getStatusCode())
@@ -2239,7 +2245,7 @@ class LearningProposalControllerIntegrationTest {
                                 HttpMethod.POST,
                                 new HttpEntity<>(
                                                 Map.of("comments", "Approved for semantic retrieval."),
-                                                createAuthHeaders(fixture.get("reviewerToken"))),
+                                                createIfMatchHeaders(fixture.get("reviewerToken"), 1L)),
                                 Map.class);
 
                 assertThat(approvalResponse.getStatusCode())
@@ -2497,7 +2503,7 @@ class LearningProposalControllerIntegrationTest {
                                 HttpMethod.POST,
                                 new HttpEntity<>(
                                                 Map.of("comments", "Approved for filter test."),
-                                                createAuthHeaders(fixture.get("reviewerToken"))),
+                                                createIfMatchHeaders(fixture.get("reviewerToken"), 1L)),
                                 Map.class);
 
                 assertThat(approvalResponse.getStatusCode())
@@ -2762,7 +2768,7 @@ class LearningProposalControllerIntegrationTest {
                                 HttpMethod.POST,
                                 new HttpEntity<>(
                                                 Map.of("comments", "Approved for knowledge indexing."),
-                                                createAuthHeaders(fixture.get("reviewerToken"))),
+                                                createIfMatchHeaders(fixture.get("reviewerToken"), 1L)),
                                 Map.class);
 
                 assertThat(approvalResponse.getStatusCode())
@@ -2841,7 +2847,7 @@ class LearningProposalControllerIntegrationTest {
                                 HttpMethod.POST,
                                 new HttpEntity<>(
                                                 Map.of("comments", "Approved for knowledge indexing."),
-                                                createAuthHeaders(fixture.get("reviewerToken"))),
+                                                createIfMatchHeaders(fixture.get("reviewerToken"), 1L)),
                                 Map.class);
 
                 assertThat(approvalResponse.getStatusCode())
@@ -2951,6 +2957,117 @@ class LearningProposalControllerIntegrationTest {
                                 Map.class);
 
                 assertThat(response.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+        }
+
+        @Test
+        void shouldAllowAuthorizedProjectMemberToListAndFetchProposalWithETag() {
+                Map<String, String> fixture = createDraftProposalFixture();
+
+                ResponseEntity<Map> draftDetail = restTemplate.exchange(
+                                proposalDetailUrl(fixture),
+                                HttpMethod.GET,
+                                new HttpEntity<>(createAuthHeaders(fixture.get("ownerToken"))),
+                                Map.class);
+
+                assertThat(draftDetail.getStatusCode()).isEqualTo(HttpStatus.OK);
+                assertThat(draftDetail.getHeaders().getETag()).isEqualTo("\"0\"");
+                assertThat(draftDetail.getBody()).isNotNull();
+                assertThat(draftDetail.getBody().get("lifecycleStatus")).isEqualTo("DRAFT");
+                assertThat(draftDetail.getBody().get("version")).isEqualTo(0);
+
+                submitDraftForReview(fixture);
+
+                ResponseEntity<Map> pendingDetail = restTemplate.exchange(
+                                proposalDetailUrl(fixture),
+                                HttpMethod.GET,
+                                new HttpEntity<>(createAuthHeaders(fixture.get("reviewerToken"))),
+                                Map.class);
+
+                assertThat(pendingDetail.getStatusCode()).isEqualTo(HttpStatus.OK);
+                assertThat(pendingDetail.getHeaders().getETag()).isEqualTo("\"1\"");
+                assertThat(pendingDetail.getBody()).isNotNull();
+                assertThat(pendingDetail.getBody().get("lifecycleStatus"))
+                                .isEqualTo("PENDING_REVIEW");
+
+                ResponseEntity<List> proposalList = restTemplate.exchange(
+                                proposalUrl(
+                                                fixture.get("organizationId"),
+                                                fixture.get("projectId")),
+                                HttpMethod.GET,
+                                new HttpEntity<>(createAuthHeaders(fixture.get("reviewerToken"))),
+                                List.class);
+
+                assertThat(proposalList.getStatusCode()).isEqualTo(HttpStatus.OK);
+                assertThat(proposalList.getBody()).hasSize(1);
+                assertThat(((Map) proposalList.getBody().get(0)).get("id").toString())
+                                .isEqualTo(fixture.get("proposalId"));
+
+                Map<String, String> orgOnlyUser = registerAndLogin();
+                addOrganizationMembership(fixture.get("organizationId"), orgOnlyUser);
+
+                ResponseEntity<Map> forbiddenDetail = restTemplate.exchange(
+                                proposalDetailUrl(fixture),
+                                HttpMethod.GET,
+                                new HttpEntity<>(createAuthHeaders(orgOnlyUser.get("accessToken"))),
+                                Map.class);
+
+                assertThat(forbiddenDetail.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+        }
+
+        @Test
+        void shouldRejectSingleQuoteIfMatchHeaderWithBadRequest() {
+                Map<String, String> fixture = createDraftProposalFixture();
+
+                HttpHeaders headers = createAuthHeaders(fixture.get("ownerToken"));
+                headers.set("If-Match", "\"");
+
+                ResponseEntity<Map> response = restTemplate.exchange(
+                                proposalDetailUrl(fixture),
+                                HttpMethod.PATCH,
+                                new HttpEntity<>(validUpdateRequest(), headers),
+                                Map.class);
+
+                assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        }
+
+        @Test
+        void shouldRejectStaleIfMatchVersionOnAllReviewDecisions() {
+                Map<String, String> fixture = createDraftProposalFixture();
+                submitDraftForReview(fixture);
+
+                for (String action : List.of("/request-changes", "/reject", "/approve")) {
+                        ResponseEntity<Map> response = restTemplate.exchange(
+                                        proposalDetailUrl(fixture) + action,
+                                        HttpMethod.POST,
+                                        new HttpEntity<>(
+                                                        Map.of("comments", "Review against stale version."),
+                                                        createIfMatchHeaders(fixture.get("reviewerToken"), 99L)),
+                                        Map.class);
+
+                        assertThat(response.getStatusCode())
+                                        .isEqualTo(HttpStatus.PRECONDITION_FAILED);
+                }
+
+                String lifecycleStatus = jdbcTemplate.queryForObject(
+                                "SELECT lifecycle_status FROM learning_proposals WHERE id = ?",
+                                String.class,
+                                UUID.fromString(fixture.get("proposalId")));
+
+                assertThat(lifecycleStatus).isEqualTo("PENDING_REVIEW");
+
+                Integer reviewCount = jdbcTemplate.queryForObject(
+                                "SELECT COUNT(*) FROM learning_reviews WHERE learning_id = ?",
+                                Integer.class,
+                                UUID.fromString(fixture.get("proposalId")));
+
+                assertThat(reviewCount).isZero();
+
+                Integer outboxCount = jdbcTemplate.queryForObject(
+                                "SELECT COUNT(*) FROM outbox_events WHERE aggregate_id = ?",
+                                Integer.class,
+                                UUID.fromString(fixture.get("proposalId")));
+
+                assertThat(outboxCount).isZero();
         }
 
 }

@@ -161,7 +161,8 @@ public class KnowledgeIndexingWorker {
                                 + "the claimed indexing event.");
             }
 
-            EmbeddingResult embedding = embeddingPort.embed(task.document());
+            EmbeddingResult embedding = embeddingPort.embed(
+                    "title: none | text: " + task.document());
 
             boolean indexed = finalizationService.finalizeIndexing(
                     task,

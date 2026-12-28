@@ -14,106 +14,104 @@ import com.neversolvetwice.knowledge.model.EmbeddingResult;
 import com.neversolvetwice.knowledge.port.EmbeddingPort;
 
 @Component
-@ConditionalOnProperty(
-        prefix = "ai.embedding",
-        name = "enabled",
-        havingValue = "true")
+@ConditionalOnProperty(prefix = "ai.embedding", name = "enabled", havingValue = "true")
 public class OpenAiCompatibleEmbeddingAdapter implements EmbeddingPort {
 
-    private final RestClient restClient;
-    private final EmbeddingProperties properties;
+        private final RestClient restClient;
+        private final EmbeddingProperties properties;
 
-    public OpenAiCompatibleEmbeddingAdapter(
-            @Qualifier("embeddingRestClient") RestClient embeddingRestClient,
-            EmbeddingProperties properties) {
+        public OpenAiCompatibleEmbeddingAdapter(
+                        @Qualifier("embeddingRestClient") RestClient embeddingRestClient,
+                        EmbeddingProperties properties) {
 
-        this.restClient = embeddingRestClient;
-        this.properties = properties;
-    }
-
-    @Override
-    public EmbeddingResult embed(String text) {
-
-        if (text == null || text.isBlank()) {
-            throw new IllegalArgumentException(
-                    "Text to embed must not be blank.");
+                this.restClient = embeddingRestClient;
+                this.properties = properties;
         }
 
-        if (!properties.isConfigurationComplete()) {
-            throw new IllegalStateException(
-                    "Embedding provider configuration is incomplete.");
+        @Override
+        public EmbeddingResult embed(String text) {
+
+                if (text == null || text.isBlank()) {
+                        throw new IllegalArgumentException(
+                                        "Text to embed must not be blank.");
+                }
+
+                if (!properties.isConfigurationComplete()) {
+                        throw new IllegalStateException(
+                                        "Embedding provider configuration is incomplete.");
+                }
+
+                EmbeddingRequest request = new EmbeddingRequest(
+                                properties.getModel(),
+                                text);
+
+                EmbeddingResponse response = restClient
+                                .post()
+                                .uri("/embeddings")
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .accept(MediaType.APPLICATION_JSON)
+                                .headers(headers -> headers.set(
+                                                "api-subscription-key",
+                                                properties.getApiKey()))
+                                .body(request)
+                                .retrieve()
+                                .body(EmbeddingResponse.class);
+
+                if (response == null
+                                || response.data() == null
+                                || response.data().isEmpty()) {
+                        throw new IllegalStateException(
+                                        "Embedding provider returned an empty response.");
+                }
+
+                EmbeddingData firstResult = response.data().stream()
+                                .filter(item -> item != null && item.index() == 0)
+                                .findFirst()
+                                .orElseThrow(() -> new IllegalStateException(
+                                                "Embedding provider returned no result at index zero."));
+
+                if (firstResult.embedding() == null
+                                || firstResult.embedding().isEmpty()) {
+                        throw new IllegalStateException(
+                                        "Embedding provider returned an empty vector.");
+                }
+
+                EmbeddingResult result = new EmbeddingResult(
+                                firstResult.embedding());
+
+                if (result.dimensions() != properties.getDimensions()) {
+                        throw new IllegalStateException(
+                                        "Embedding provider returned "
+                                                        + result.dimensions()
+                                                        + " dimensions, but "
+                                                        + properties.getDimensions()
+                                                        + " were configured.");
+                }
+
+                return result;
         }
 
-        EmbeddingRequest request = new EmbeddingRequest(
-                properties.getModel(),
-                text);
-
-        EmbeddingResponse response = restClient
-                .post()
-                .uri("/embeddings")
-                .contentType(MediaType.APPLICATION_JSON)
-                .accept(MediaType.APPLICATION_JSON)
-                .headers(headers -> headers.setBearerAuth(
-                        properties.getApiKey()))
-                .body(request)
-                .retrieve()
-                .body(EmbeddingResponse.class);
-
-        if (response == null
-                || response.data() == null
-                || response.data().isEmpty()) {
-            throw new IllegalStateException(
-                    "Embedding provider returned an empty response.");
+        @Override
+        public String providerName() {
+                return properties.getProvider();
         }
 
-        EmbeddingData firstResult = response.data().stream()
-                .filter(item -> item != null && item.index() == 0)
-                .findFirst()
-                .orElseThrow(() -> new IllegalStateException(
-                        "Embedding provider returned no result at index zero."));
-
-        if (firstResult.embedding() == null
-                || firstResult.embedding().isEmpty()) {
-            throw new IllegalStateException(
-                    "Embedding provider returned an empty vector.");
+        @Override
+        public String modelName() {
+                return properties.getModel();
         }
 
-        EmbeddingResult result = new EmbeddingResult(
-                firstResult.embedding());
-
-        if (result.dimensions() != properties.getDimensions()) {
-            throw new IllegalStateException(
-                    "Embedding provider returned "
-                            + result.dimensions()
-                            + " dimensions, but "
-                            + properties.getDimensions()
-                            + " were configured.");
+        private record EmbeddingRequest(
+                        String model,
+                        String input) {
         }
 
-        return result;
-    }
+        private record EmbeddingResponse(
+                        List<EmbeddingData> data) {
+        }
 
-    @Override
-    public String providerName() {
-        return properties.getProvider();
-    }
-
-    @Override
-    public String modelName() {
-        return properties.getModel();
-    }
-
-    private record EmbeddingRequest(
-            String model,
-            String input) {
-    }
-
-    private record EmbeddingResponse(
-            List<EmbeddingData> data) {
-    }
-
-    private record EmbeddingData(
-            List<Double> embedding,
-            int index) {
-    }
+        private record EmbeddingData(
+                        List<Double> embedding,
+                        int index) {
+        }
 }

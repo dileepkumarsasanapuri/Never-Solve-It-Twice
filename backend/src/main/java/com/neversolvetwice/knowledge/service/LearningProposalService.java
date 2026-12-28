@@ -409,7 +409,8 @@ public class LearningProposalService {
             UUID projectId,
             UUID proposalId,
             LearningReviewRequest request,
-            UUID authenticatedUserId) {
+            UUID authenticatedUserId,
+            long expectedVersion) {
 
         return reviewProposal(
                 organizationId,
@@ -417,6 +418,7 @@ public class LearningProposalService {
                 proposalId,
                 request,
                 authenticatedUserId,
+                expectedVersion,
                 LearningReviewAction.CHANGES_REQUESTED);
     }
 
@@ -426,7 +428,8 @@ public class LearningProposalService {
             UUID projectId,
             UUID proposalId,
             LearningReviewRequest request,
-            UUID authenticatedUserId) {
+            UUID authenticatedUserId,
+            long expectedVersion) {
 
         return reviewProposal(
                 organizationId,
@@ -434,6 +437,7 @@ public class LearningProposalService {
                 proposalId,
                 request,
                 authenticatedUserId,
+                expectedVersion,
                 LearningReviewAction.REJECTED);
     }
 
@@ -443,6 +447,7 @@ public class LearningProposalService {
             UUID proposalId,
             LearningReviewRequest request,
             UUID authenticatedUserId,
+            long expectedVersion,
             LearningReviewAction action) {
 
         if (!organizationRepository.existsById(organizationId)) {
@@ -491,6 +496,12 @@ public class LearningProposalService {
                     "Proposers cannot review their own proposals.");
         }
 
+        if (proposal.getVersion() != expectedVersion) {
+            throw new ResponseStatusException(
+                    HttpStatus.PRECONDITION_FAILED,
+                    "The proposal has changed. Fetch its latest version before reviewing.");
+        }
+
         if (proposal.getLifecycleStatus() != LearningLifecycleStatus.PENDING_REVIEW) {
             throw new ResponseStatusException(
                     HttpStatus.CONFLICT,
@@ -535,7 +546,8 @@ public class LearningProposalService {
             UUID projectId,
             UUID proposalId,
             LearningReviewRequest request,
-            UUID authenticatedUserId) {
+            UUID authenticatedUserId,
+            long expectedVersion) {
 
         if (!organizationRepository.existsById(organizationId)) {
             throw new ResponseStatusException(
@@ -581,6 +593,12 @@ public class LearningProposalService {
             throw new ResponseStatusException(
                     HttpStatus.FORBIDDEN,
                     "Proposers cannot approve their own proposals.");
+        }
+
+        if (proposal.getVersion() != expectedVersion) {
+            throw new ResponseStatusException(
+                    HttpStatus.PRECONDITION_FAILED,
+                    "The proposal has changed. Fetch its latest version before approving.");
         }
 
         if (proposal.getLifecycleStatus() != LearningLifecycleStatus.PENDING_REVIEW) {
@@ -636,10 +654,69 @@ public class LearningProposalService {
     }
 
     @Transactional(readOnly = true)
+    public List<LearningProposalResponse> getProposals(
+            UUID organizationId,
+            UUID projectId,
+            UUID authenticatedUserId) {
+
+        authorizeProposalReadAccess(organizationId, projectId, authenticatedUserId);
+
+        return learningProposalRepository
+                .findAllByOrganizationIdAndProjectIdOrderByCreatedAtDesc(
+                        organizationId,
+                        projectId)
+                .stream()
+                .map(LearningProposalResponse::from)
+                .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public LearningProposalResponse getProposal(
+            UUID organizationId,
+            UUID projectId,
+            UUID proposalId,
+            UUID authenticatedUserId) {
+
+        authorizeProposalReadAccess(organizationId, projectId, authenticatedUserId);
+
+        LearningProposal proposal = learningProposalRepository
+                .findByIdAndOrganizationIdAndProjectId(
+                        proposalId,
+                        organizationId,
+                        projectId)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND,
+                        "Learning proposal not found."));
+
+        return LearningProposalResponse.from(proposal);
+    }
+
+    @Transactional(readOnly = true)
     public List<LearningReviewResponse> getReviewHistory(
             UUID organizationId,
             UUID projectId,
             UUID proposalId,
+            UUID authenticatedUserId) {
+
+        authorizeProposalReadAccess(organizationId, projectId, authenticatedUserId);
+
+        learningProposalRepository.findById(proposalId)
+                .filter(proposal -> proposal.getOrganizationId().equals(organizationId)
+                        && proposal.getProjectId().equals(projectId))
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND,
+                        "Learning proposal not found."));
+
+        return learningReviewRepository
+                .findAllByLearningIdOrderByCreatedAtDesc(proposalId)
+                .stream()
+                .map(LearningReviewResponse::from)
+                .toList();
+    }
+
+    private void authorizeProposalReadAccess(
+            UUID organizationId,
+            UUID projectId,
             UUID authenticatedUserId) {
 
         if (!organizationRepository.existsById(organizationId)) {
@@ -665,18 +742,5 @@ public class LearningProposalService {
                 .orElseThrow(() -> new ResponseStatusException(
                         HttpStatus.FORBIDDEN,
                         "You are not a member of this project."));
-
-        learningProposalRepository.findById(proposalId)
-                .filter(proposal -> proposal.getOrganizationId().equals(organizationId)
-                        && proposal.getProjectId().equals(projectId))
-                .orElseThrow(() -> new ResponseStatusException(
-                        HttpStatus.NOT_FOUND,
-                        "Learning proposal not found."));
-
-        return learningReviewRepository
-                .findAllByLearningIdOrderByCreatedAtDesc(proposalId)
-                .stream()
-                .map(LearningReviewResponse::from)
-                .toList();
     }
 }

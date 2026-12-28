@@ -1,6 +1,8 @@
 package com.neversolvetwice.organization.controller;
 
+import com.neversolvetwice.organization.dto.AddOrganizationMemberRequest;
 import com.neversolvetwice.organization.dto.CreateOrganizationRequest;
+import com.neversolvetwice.organization.dto.OrganizationMemberResponse;
 import com.neversolvetwice.organization.dto.OrganizationResponse;
 import com.neversolvetwice.organization.dto.OrganizationSummaryResponse;
 import com.neversolvetwice.organization.service.OrganizationQueryService;
@@ -55,5 +57,35 @@ public class OrganizationController {
                 authenticatedUserId);
 
         return ResponseEntity.ok(organizations);
+    }
+
+    @PostMapping("/{organizationId}/members")
+    public ResponseEntity<OrganizationMemberResponse> addOrganizationMember(
+            @PathVariable UUID organizationId,
+            @Valid @RequestBody AddOrganizationMemberRequest request,
+            @AuthenticationPrincipal Jwt jwt) {
+
+        UUID authenticatedUserId = UUID.fromString(jwt.getSubject());
+
+        OrganizationMemberResponse response = organizationService.addMember(
+                organizationId,
+                request,
+                authenticatedUserId);
+
+        return ResponseEntity.status(HttpStatus.CREATED).body(response);
+    }
+
+    @GetMapping("/{organizationId}/members")
+    public ResponseEntity<List<OrganizationMemberResponse>> getOrganizationMembers(
+            @PathVariable UUID organizationId,
+            @AuthenticationPrincipal Jwt jwt) {
+
+        UUID authenticatedUserId = UUID.fromString(jwt.getSubject());
+
+        List<OrganizationMemberResponse> response = organizationQueryService.getOrganizationMembers(
+                organizationId,
+                authenticatedUserId);
+
+        return ResponseEntity.ok(response);
     }
 }

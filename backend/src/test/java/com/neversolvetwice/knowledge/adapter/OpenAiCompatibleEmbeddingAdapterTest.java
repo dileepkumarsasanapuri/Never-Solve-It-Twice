@@ -17,227 +17,227 @@ import com.neversolvetwice.knowledge.model.EmbeddingResult;
 
 class OpenAiCompatibleEmbeddingAdapterTest {
 
-    private static final String API_KEY = "test-embedding-api-key";
-    private static final String MODEL = "test-embedding-model";
-    private static final String BASE_URL = "https://embedding.example.com/v1";
+        private static final String API_KEY = "test-embedding-api-key";
+        private static final String MODEL = "test-embedding-model";
+        private static final String BASE_URL = "https://embedding.example.com/v1";
 
-    private EmbeddingProperties properties;
-    private MockRestServiceServer server;
-    private OpenAiCompatibleEmbeddingAdapter adapter;
+        private EmbeddingProperties properties;
+        private MockRestServiceServer server;
+        private OpenAiCompatibleEmbeddingAdapter adapter;
 
-    @BeforeEach
-    void setUp() {
+        @BeforeEach
+        void setUp() {
 
-        properties = new EmbeddingProperties();
-        properties.setEnabled(true);
-        properties.setProvider("test-provider");
-        properties.setBaseUrl(BASE_URL);
-        properties.setApiKey(API_KEY);
-        properties.setModel(MODEL);
-        properties.setDimensions(3);
+                properties = new EmbeddingProperties();
+                properties.setEnabled(true);
+                properties.setProvider("test-provider");
+                properties.setBaseUrl(BASE_URL);
+                properties.setApiKey(API_KEY);
+                properties.setModel(MODEL);
+                properties.setDimensions(3);
 
-        RestClient.Builder builder = RestClient.builder()
-                .baseUrl(BASE_URL);
+                RestClient.Builder builder = RestClient.builder()
+                                .baseUrl(BASE_URL);
 
-        server = MockRestServiceServer
-                .bindTo(builder)
-                .build();
+                server = MockRestServiceServer
+                                .bindTo(builder)
+                                .build();
 
-        adapter = new OpenAiCompatibleEmbeddingAdapter(
-                builder.build(),
-                properties);
-    }
+                adapter = new OpenAiCompatibleEmbeddingAdapter(
+                                builder.build(),
+                                properties);
+        }
 
-    @Test
-    void shouldParseSuccessfulEmbeddingResponse() {
+        @Test
+        void shouldParseSuccessfulEmbeddingResponse() {
 
-        String response = """
-                {
-                  "data": [
-                    {
-                      "embedding": [0.1, 0.2, 0.3],
-                      "index": 0
-                    }
-                  ]
-                }
-                """;
+                String response = """
+                                {
+                                  "data": [
+                                    {
+                                      "embedding": [0.1, 0.2, 0.3],
+                                      "index": 0
+                                    }
+                                  ]
+                                }
+                                """;
 
-        server.expect(requestTo(BASE_URL + "/embeddings"))
-                .andExpect(method(org.springframework.http.HttpMethod.POST))
-                .andExpect(header(
-                        "Authorization",
-                        "Bearer " + API_KEY))
-                .andExpect(content().contentTypeCompatibleWith(
-                        MediaType.APPLICATION_JSON))
-                .andExpect(jsonPath("$.model").value(MODEL))
-                .andExpect(jsonPath("$.input").value("Premium calculation failure"))
-                .andRespond(withSuccess(
-                        response,
-                        MediaType.APPLICATION_JSON));
+                server.expect(requestTo(BASE_URL + "/embeddings"))
+                                .andExpect(method(org.springframework.http.HttpMethod.POST))
+                                .andExpect(header(
+                                                "api-subscription-key",
+                                                API_KEY))
+                                .andExpect(content().contentTypeCompatibleWith(
+                                                MediaType.APPLICATION_JSON))
+                                .andExpect(jsonPath("$.model").value(MODEL))
+                                .andExpect(jsonPath("$.input").value("Premium calculation failure"))
+                                .andRespond(withSuccess(
+                                                response,
+                                                MediaType.APPLICATION_JSON));
 
-        EmbeddingResult result = adapter.embed(
-                "Premium calculation failure");
+                EmbeddingResult result = adapter.embed(
+                                "Premium calculation failure");
 
-        assertEquals(3, result.dimensions());
-        assertEquals(
-                java.util.List.of(0.1, 0.2, 0.3),
-                result.values());
+                assertEquals(3, result.dimensions());
+                assertEquals(
+                                java.util.List.of(0.1, 0.2, 0.3),
+                                result.values());
 
-        server.verify();
-    }
+                server.verify();
+        }
 
-    @Test
-    void shouldReturnConfiguredProviderAndModel() {
+        @Test
+        void shouldReturnConfiguredProviderAndModel() {
 
-        assertEquals("test-provider", adapter.providerName());
-        assertEquals(MODEL, adapter.modelName());
-    }
+                assertEquals("test-provider", adapter.providerName());
+                assertEquals(MODEL, adapter.modelName());
+        }
 
-    @Test
-    void shouldRejectBlankInput() {
+        @Test
+        void shouldRejectBlankInput() {
 
-        assertThrows(
-                IllegalArgumentException.class,
-                () -> adapter.embed("  "));
-    }
+                assertThrows(
+                                IllegalArgumentException.class,
+                                () -> adapter.embed("  "));
+        }
 
-    @Test
-    void shouldRejectIncompleteConfiguration() {
+        @Test
+        void shouldRejectIncompleteConfiguration() {
 
-        properties.setApiKey("");
+                properties.setApiKey("");
 
-        assertThrows(
-                IllegalStateException.class,
-                () -> adapter.embed("Some text"));
-    }
+                assertThrows(
+                                IllegalStateException.class,
+                                () -> adapter.embed("Some text"));
+        }
 
-    @Test
-    void shouldRejectEmptyProviderResponse() {
+        @Test
+        void shouldRejectEmptyProviderResponse() {
 
-        server.expect(requestTo(BASE_URL + "/embeddings"))
-                .andRespond(withSuccess(
-                        """
-                        {
-                          "data": []
-                        }
-                        """,
-                        MediaType.APPLICATION_JSON));
+                server.expect(requestTo(BASE_URL + "/embeddings"))
+                                .andRespond(withSuccess(
+                                                """
+                                                                {
+                                                                  "data": []
+                                                                }
+                                                                """,
+                                                MediaType.APPLICATION_JSON));
 
-        assertThrows(
-                IllegalStateException.class,
-                () -> adapter.embed("Some text"));
+                assertThrows(
+                                IllegalStateException.class,
+                                () -> adapter.embed("Some text"));
 
-        server.verify();
-    }
+                server.verify();
+        }
 
-    @Test
-    void shouldRejectResponseWithoutIndexZero() {
+        @Test
+        void shouldRejectResponseWithoutIndexZero() {
 
-        server.expect(requestTo(BASE_URL + "/embeddings"))
-                .andRespond(withSuccess(
-                        """
-                        {
-                          "data": [
-                            {
-                              "embedding": [0.1, 0.2, 0.3],
-                              "index": 1
-                            }
-                          ]
-                        }
-                        """,
-                        MediaType.APPLICATION_JSON));
+                server.expect(requestTo(BASE_URL + "/embeddings"))
+                                .andRespond(withSuccess(
+                                                """
+                                                                {
+                                                                  "data": [
+                                                                    {
+                                                                      "embedding": [0.1, 0.2, 0.3],
+                                                                      "index": 1
+                                                                    }
+                                                                  ]
+                                                                }
+                                                                """,
+                                                MediaType.APPLICATION_JSON));
 
-        assertThrows(
-                IllegalStateException.class,
-                () -> adapter.embed("Some text"));
+                assertThrows(
+                                IllegalStateException.class,
+                                () -> adapter.embed("Some text"));
 
-        server.verify();
-    }
+                server.verify();
+        }
 
-    @Test
-    void shouldRejectEmptyVector() {
+        @Test
+        void shouldRejectEmptyVector() {
 
-        server.expect(requestTo(BASE_URL + "/embeddings"))
-                .andRespond(withSuccess(
-                        """
-                        {
-                          "data": [
-                            {
-                              "embedding": [],
-                              "index": 0
-                            }
-                          ]
-                        }
-                        """,
-                        MediaType.APPLICATION_JSON));
+                server.expect(requestTo(BASE_URL + "/embeddings"))
+                                .andRespond(withSuccess(
+                                                """
+                                                                {
+                                                                  "data": [
+                                                                    {
+                                                                      "embedding": [],
+                                                                      "index": 0
+                                                                    }
+                                                                  ]
+                                                                }
+                                                                """,
+                                                MediaType.APPLICATION_JSON));
 
-        assertThrows(
-                IllegalStateException.class,
-                () -> adapter.embed("Some text"));
+                assertThrows(
+                                IllegalStateException.class,
+                                () -> adapter.embed("Some text"));
 
-        server.verify();
-    }
+                server.verify();
+        }
 
-    @Test
-    void shouldRejectIncorrectVectorDimensions() {
+        @Test
+        void shouldRejectIncorrectVectorDimensions() {
 
-        server.expect(requestTo(BASE_URL + "/embeddings"))
-                .andRespond(withSuccess(
-                        """
-                        {
-                          "data": [
-                            {
-                              "embedding": [0.1, 0.2],
-                              "index": 0
-                            }
-                          ]
-                        }
-                        """,
-                        MediaType.APPLICATION_JSON));
+                server.expect(requestTo(BASE_URL + "/embeddings"))
+                                .andRespond(withSuccess(
+                                                """
+                                                                {
+                                                                  "data": [
+                                                                    {
+                                                                      "embedding": [0.1, 0.2],
+                                                                      "index": 0
+                                                                    }
+                                                                  ]
+                                                                }
+                                                                """,
+                                                MediaType.APPLICATION_JSON));
 
-        assertThrows(
-                IllegalStateException.class,
-                () -> adapter.embed("Some text"));
+                assertThrows(
+                                IllegalStateException.class,
+                                () -> adapter.embed("Some text"));
 
-        server.verify();
-    }
+                server.verify();
+        }
 
-    @Test
-    void shouldPropagateUnauthorizedProviderResponse() {
+        @Test
+        void shouldPropagateUnauthorizedProviderResponse() {
 
-        server.expect(requestTo(BASE_URL + "/embeddings"))
-                .andRespond(withUnauthorizedRequest());
+                server.expect(requestTo(BASE_URL + "/embeddings"))
+                                .andRespond(withUnauthorizedRequest());
 
-        assertThrows(
-                HttpClientErrorException.class,
-                () -> adapter.embed("Some text"));
+                assertThrows(
+                                HttpClientErrorException.class,
+                                () -> adapter.embed("Some text"));
 
-        server.verify();
-    }
+                server.verify();
+        }
 
-    @Test
-    void shouldPropagateRateLimitResponse() {
+        @Test
+        void shouldPropagateRateLimitResponse() {
 
-        server.expect(requestTo(BASE_URL + "/embeddings"))
-                .andRespond(withTooManyRequests());
+                server.expect(requestTo(BASE_URL + "/embeddings"))
+                                .andRespond(withTooManyRequests());
 
-        assertThrows(
-                HttpClientErrorException.class,
-                () -> adapter.embed("Some text"));
+                assertThrows(
+                                HttpClientErrorException.class,
+                                () -> adapter.embed("Some text"));
 
-        server.verify();
-    }
+                server.verify();
+        }
 
-    @Test
-    void shouldPropagateProviderServerError() {
+        @Test
+        void shouldPropagateProviderServerError() {
 
-        server.expect(requestTo(BASE_URL + "/embeddings"))
-                .andRespond(withServerError());
+                server.expect(requestTo(BASE_URL + "/embeddings"))
+                                .andRespond(withServerError());
 
-        assertThrows(
-                HttpServerErrorException.class,
-                () -> adapter.embed("Some text"));
+                assertThrows(
+                                HttpServerErrorException.class,
+                                () -> adapter.embed("Some text"));
 
-        server.verify();
-    }
+                server.verify();
+        }
 }

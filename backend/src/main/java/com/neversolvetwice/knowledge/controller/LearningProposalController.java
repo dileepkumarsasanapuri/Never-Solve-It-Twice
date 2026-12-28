@@ -36,6 +36,42 @@ public class LearningProposalController {
         this.learningProposalService = learningProposalService;
     }
 
+    @GetMapping
+    public ResponseEntity<List<LearningProposalResponse>> getProposals(
+            @PathVariable UUID organizationId,
+            @PathVariable UUID projectId,
+            @AuthenticationPrincipal Jwt jwt) {
+
+        UUID authenticatedUserId = UUID.fromString(jwt.getSubject());
+
+        List<LearningProposalResponse> response = learningProposalService.getProposals(
+                organizationId,
+                projectId,
+                authenticatedUserId);
+
+        return ResponseEntity.ok(response);
+    }
+
+    @GetMapping("/{proposalId}")
+    public ResponseEntity<LearningProposalResponse> getProposal(
+            @PathVariable UUID organizationId,
+            @PathVariable UUID projectId,
+            @PathVariable UUID proposalId,
+            @AuthenticationPrincipal Jwt jwt) {
+
+        UUID authenticatedUserId = UUID.fromString(jwt.getSubject());
+
+        LearningProposalResponse response = learningProposalService.getProposal(
+                organizationId,
+                projectId,
+                proposalId,
+                authenticatedUserId);
+
+        return ResponseEntity.ok()
+                .header("ETag", "\"" + response.version() + "\"")
+                .body(response);
+    }
+
     @PostMapping
     public ResponseEntity<LearningProposalResponse> createProposal(
             @PathVariable UUID organizationId,
@@ -65,35 +101,7 @@ public class LearningProposalController {
             @RequestHeader(value = "If-Match", required = false) String ifMatch,
             @AuthenticationPrincipal Jwt jwt) {
 
-        if (ifMatch == null || ifMatch.isBlank()) {
-            throw new ResponseStatusException(
-                    HttpStatus.PRECONDITION_REQUIRED,
-                    "The If-Match header is required.");
-        }
-
-        long expectedVersion;
-
-        try {
-            String versionValue = ifMatch.trim();
-
-            if (versionValue.startsWith("W/")) {
-                throw new NumberFormatException();
-            }
-
-            if (versionValue.startsWith("\"") && versionValue.endsWith("\"")) {
-                versionValue = versionValue.substring(1, versionValue.length() - 1);
-            }
-
-            expectedVersion = Long.parseLong(versionValue);
-
-            if (expectedVersion < 0) {
-                throw new NumberFormatException();
-            }
-        } catch (NumberFormatException exception) {
-            throw new ResponseStatusException(
-                    HttpStatus.BAD_REQUEST,
-                    "If-Match must contain a valid non-negative proposal version.");
-        }
+        long expectedVersion = parseIfMatchVersion(ifMatch);
 
         UUID authenticatedUserId = UUID.fromString(jwt.getSubject());
 
@@ -136,8 +144,10 @@ public class LearningProposalController {
             @PathVariable UUID projectId,
             @PathVariable UUID proposalId,
             @Valid @RequestBody LearningReviewRequest request,
+            @RequestHeader(value = "If-Match", required = false) String ifMatch,
             @AuthenticationPrincipal Jwt jwt) {
 
+        long expectedVersion = parseIfMatchVersion(ifMatch);
         UUID authenticatedUserId = UUID.fromString(jwt.getSubject());
 
         LearningProposalResponse response = learningProposalService.requestChanges(
@@ -145,7 +155,8 @@ public class LearningProposalController {
                 projectId,
                 proposalId,
                 request,
-                authenticatedUserId);
+                authenticatedUserId,
+                expectedVersion);
 
         return ResponseEntity.ok()
                 .header("ETag", "\"" + response.version() + "\"")
@@ -158,8 +169,10 @@ public class LearningProposalController {
             @PathVariable UUID projectId,
             @PathVariable UUID proposalId,
             @Valid @RequestBody LearningReviewRequest request,
+            @RequestHeader(value = "If-Match", required = false) String ifMatch,
             @AuthenticationPrincipal Jwt jwt) {
 
+        long expectedVersion = parseIfMatchVersion(ifMatch);
         UUID authenticatedUserId = UUID.fromString(jwt.getSubject());
 
         LearningProposalResponse response = learningProposalService.rejectProposal(
@@ -167,7 +180,8 @@ public class LearningProposalController {
                 projectId,
                 proposalId,
                 request,
-                authenticatedUserId);
+                authenticatedUserId,
+                expectedVersion);
 
         return ResponseEntity.ok()
                 .header("ETag", "\"" + response.version() + "\"")
@@ -198,8 +212,10 @@ public class LearningProposalController {
             @PathVariable UUID projectId,
             @PathVariable UUID proposalId,
             @Valid @RequestBody LearningReviewRequest request,
+            @RequestHeader(value = "If-Match", required = false) String ifMatch,
             @AuthenticationPrincipal Jwt jwt) {
 
+        long expectedVersion = parseIfMatchVersion(ifMatch);
         UUID authenticatedUserId = UUID.fromString(jwt.getSubject());
 
         LearningProposalResponse response = learningProposalService.approveProposal(
@@ -207,10 +223,45 @@ public class LearningProposalController {
                 projectId,
                 proposalId,
                 request,
-                authenticatedUserId);
+                authenticatedUserId,
+                expectedVersion);
 
         return ResponseEntity.accepted()
                 .header("ETag", "\"" + response.version() + "\"")
                 .body(response);
+    }
+
+    private long parseIfMatchVersion(String ifMatch) {
+        if (ifMatch == null || ifMatch.isBlank()) {
+            throw new ResponseStatusException(
+                    HttpStatus.PRECONDITION_REQUIRED,
+                    "The If-Match header is required.");
+        }
+
+        try {
+            String versionValue = ifMatch.trim();
+
+            if (versionValue.startsWith("W/")) {
+                throw new NumberFormatException();
+            }
+
+            if (versionValue.length() > 1
+                    && versionValue.startsWith("\"")
+                    && versionValue.endsWith("\"")) {
+                versionValue = versionValue.substring(1, versionValue.length() - 1);
+            }
+
+            long expectedVersion = Long.parseLong(versionValue);
+
+            if (expectedVersion < 0) {
+                throw new NumberFormatException();
+            }
+
+            return expectedVersion;
+        } catch (NumberFormatException exception) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "If-Match must contain a valid non-negative proposal version.");
+        }
     }
 }

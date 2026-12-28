@@ -130,6 +130,8 @@ public class KnowledgeRetrievalService {
                     "Search query must not be blank.");
         }
 
+        Pageable pageable = createPageable(page, size);
+
         if (!embeddingProperties.isEnabled()
                 || !embeddingProperties.isConfigurationComplete()) {
             throw new ResponseStatusException(
@@ -145,7 +147,8 @@ public class KnowledgeRetrievalService {
                     "Knowledge embedding provider is unavailable.");
         }
 
-        EmbeddingResult embedding = embeddingPort.embed(query.trim());
+        EmbeddingResult embedding = embeddingPort.embed(
+                "task: search result | query: " + query.trim());
 
         if (embedding.dimensions() != embeddingProperties.getDimensions()) {
             throw new ResponseStatusException(
@@ -158,8 +161,6 @@ public class KnowledgeRetrievalService {
         String embeddingModelId = embeddingPort.providerName().trim()
                 + ":"
                 + embeddingPort.modelName().trim();
-
-        Pageable pageable = createPageable(page, size);
 
         return knowledgeRetrievalRepository.search(
                 organizationId,
@@ -247,7 +248,8 @@ public class KnowledgeRetrievalService {
                     KnowledgeSearchMode.LEXICAL);
         }
 
-        EmbeddingResult embedding = embeddingPort.embed(normalizedQuery);
+        EmbeddingResult embedding = embeddingPort.embed(
+                "task: search result | query: " + normalizedQuery);
 
         if (embedding.dimensions() != embeddingProperties.getDimensions()) {
             throw new ResponseStatusException(

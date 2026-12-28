@@ -83,6 +83,12 @@ class SarvamChatModelAdapterTest {
                         "$.response_format.json_schema.schema.additionalProperties")
                         .value(false))
                 .andExpect(jsonPath(
+                        "$.response_format.json_schema.schema.properties.summary.minLength")
+                        .value(1))
+                .andExpect(jsonPath(
+                        "$.response_format.json_schema.schema.properties.probableRootCause.minLength")
+                        .value(1))
+                .andExpect(jsonPath(
                         "$.response_format.json_schema.schema.required.length()")
                         .value(6))
                 .andRespond(withSuccess("""

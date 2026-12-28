@@ -22,6 +22,7 @@ import java.util.Map;
 import java.util.UUID;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.assertj.core.api.InstanceOfAssertFactories;
+import com.fasterxml.jackson.databind.ObjectMapper;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -53,6 +54,54 @@ class AuthIntegrationTest {
         private TestRestTemplate restTemplate;
         @Autowired
         private JdbcTemplate jdbcTemplate;
+        @Autowired
+        private ObjectMapper objectMapper;
+
+        private ResponseEntity<Map> addOrganizationMember(
+                        String organizationId,
+                        String accessToken,
+                        String email) {
+
+                HttpHeaders headers = new HttpHeaders();
+                headers.setBearerAuth(accessToken);
+                headers.setContentType(MediaType.APPLICATION_JSON);
+
+                HttpEntity<Map<String, String>> request = new HttpEntity<>(
+                                Map.of("email", email),
+                                headers);
+
+                return restTemplate.exchange(
+                                "/api/v1/organizations/" + organizationId + "/members",
+                                HttpMethod.POST,
+                                request,
+                                Map.class);
+        }
+
+        private String getUserEmail(String userId) {
+                return jdbcTemplate.queryForObject(
+                                "SELECT email FROM users WHERE id = ?",
+                                String.class,
+                                UUID.fromString(userId));
+        }
+
+        private ResponseEntity<String> getOrganizationMembers(
+                        String organizationId,
+                        String accessToken) {
+
+                HttpHeaders headers = new HttpHeaders();
+
+                if (accessToken != null) {
+                        headers.setBearerAuth(accessToken);
+                }
+
+                HttpEntity<Void> request = new HttpEntity<>(headers);
+
+                return restTemplate.exchange(
+                                "/api/v1/organizations/" + organizationId + "/members",
+                                HttpMethod.GET,
+                                request,
+                                String.class);
+        }
 
         @Test
         void shouldCompleteRegistrationLoginRefreshAndLogoutFlow() {
@@ -646,7 +695,7 @@ class AuthIntegrationTest {
 
                 assertThat(blockedResponse.getBody().get("code")).isEqualTo("TOO_MANY_REQUESTS");
 
-                }
+        }
 
         private String createOrganization(Map<String, String> user) {
                 String slug = "test-org-" + UUID.randomUUID();
@@ -2238,5 +2287,227 @@ class AuthIntegrationTest {
                                 organizationId, projectId, target.get("userId"), null);
 
                 assertThat(response.getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+        }
+
+        @Test
+        void shouldAllowOrganizationOwnerToAddActiveMember() {
+                Map<String, String> owner = registerAndLogin();
+                Map<String, String> target = registerAndLogin();
+                String organizationId = createOrganization(owner);
+
+                ResponseEntity<Map> response = addOrganizationMember(
+                                organizationId,
+                                owner.get("accessToken"),
+                                "  " + getUserEmail(target.get("userId")) + "  ");
+
+                assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+                assertThat(response.getBody()).isNotNull();
+                assertThat(response.getBody().get("organizationId")).isEqualTo(organizationId);
+                assertThat(response.getBody().get("userId")).isEqualTo(target.get("userId"));
+                assertThat(response.getBody().get("role")).isEqualTo("ORG_MEMBER");
+
+                Integer membershipCount = jdbcTemplate.queryForObject(
+                                """
+                                                SELECT COUNT(*)
+                                                FROM organization_memberships
+                                                WHERE organization_id = ?
+                                                  AND user_id = ?
+                                                  AND role = 'ORG_MEMBER'
+                                                """,
+                                Integer.class,
+                                UUID.fromString(organizationId),
+                                UUID.fromString(target.get("userId")));
+
+                assertThat(membershipCount).isEqualTo(1);
+        }
+
+        @Test
+        void shouldAllowOrganizationAdminToAddActiveMember() {
+                Map<String, String> owner = registerAndLogin();
+                Map<String, String> admin = registerAndLogin();
+                Map<String, String> target = registerAndLogin();
+
+                String organizationId = createOrganization(owner);
+                addOrganizationMembership(organizationId, admin, "ORG_ADMIN");
+
+                ResponseEntity<Map> response = addOrganizationMember(
+                                organizationId,
+                                admin.get("accessToken"),
+                                getUserEmail(target.get("userId")));
+
+                assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+                assertThat(response.getBody()).isNotNull();
+                assertThat(response.getBody().get("role")).isEqualTo("ORG_MEMBER");
+        }
+
+        @Test
+        void shouldReturn403WhenOrdinaryOrganizationMemberAddsMember() {
+                Map<String, String> owner = registerAndLogin();
+                Map<String, String> member = registerAndLogin();
+                Map<String, String> target = registerAndLogin();
+
+                String organizationId = createOrganization(owner);
+                addOrganizationMembership(organizationId, member, "ORG_MEMBER");
+
+                ResponseEntity<Map> response = addOrganizationMember(
+                                organizationId,
+                                member.get("accessToken"),
+                                getUserEmail(target.get("userId")));
+
+                assertThat(response.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+        }
+
+        @Test
+        void shouldReturn403WhenNonMemberAddsOrganizationMember() {
+                Map<String, String> owner = registerAndLogin();
+                Map<String, String> outsider = registerAndLogin();
+                Map<String, String> target = registerAndLogin();
+
+                String organizationId = createOrganization(owner);
+
+                ResponseEntity<Map> response = addOrganizationMember(
+                                organizationId,
+                                outsider.get("accessToken"),
+                                getUserEmail(target.get("userId")));
+
+                assertThat(response.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+        }
+
+        @Test
+        void shouldReturn409WhenAddingDuplicateOrganizationMember() {
+                Map<String, String> owner = registerAndLogin();
+                Map<String, String> target = registerAndLogin();
+
+                String organizationId = createOrganization(owner);
+                addOrganizationMembership(organizationId, target, "ORG_MEMBER");
+
+                ResponseEntity<Map> response = addOrganizationMember(
+                                organizationId,
+                                owner.get("accessToken"),
+                                getUserEmail(target.get("userId")));
+
+                assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+        }
+
+        @Test
+        void shouldReturn404WhenAddingUnknownUserToOrganization() {
+                Map<String, String> owner = registerAndLogin();
+                String organizationId = createOrganization(owner);
+
+                ResponseEntity<Map> response = addOrganizationMember(
+                                organizationId,
+                                owner.get("accessToken"),
+                                "missing-" + UUID.randomUUID() + "@example.com");
+
+                assertThat(response.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
+        }
+
+        @Test
+        void shouldReturn409WhenAddingDisabledUserToOrganization() {
+                Map<String, String> owner = registerAndLogin();
+                Map<String, String> target = registerAndLogin();
+                String organizationId = createOrganization(owner);
+
+                jdbcTemplate.update(
+                                "UPDATE users SET status = 'DISABLED' WHERE id = ?",
+                                UUID.fromString(target.get("userId")));
+
+                ResponseEntity<Map> response = addOrganizationMember(
+                                organizationId,
+                                owner.get("accessToken"),
+                                getUserEmail(target.get("userId")));
+
+                assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+        }
+
+        @Test
+        void shouldReturn400WhenAddingOrganizationMemberWithInvalidEmail() {
+                Map<String, String> owner = registerAndLogin();
+                String organizationId = createOrganization(owner);
+
+                HttpHeaders headers = new HttpHeaders();
+                headers.setBearerAuth(owner.get("accessToken"));
+                headers.setContentType(MediaType.APPLICATION_JSON);
+
+                HttpEntity<Map<String, String>> request = new HttpEntity<>(
+                                Map.of("email", "not-an-email"),
+                                headers);
+
+                ResponseEntity<Map> response = restTemplate.exchange(
+                                "/api/v1/organizations/" + organizationId + "/members",
+                                HttpMethod.POST,
+                                request,
+                                Map.class);
+
+                assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        }
+
+        @Test
+        void shouldReturn401WhenAddingOrganizationMemberWithoutAuthentication() {
+                Map<String, String> owner = registerAndLogin();
+                String organizationId = createOrganization(owner);
+
+                HttpHeaders headers = new HttpHeaders();
+                headers.setContentType(MediaType.APPLICATION_JSON);
+
+                HttpEntity<Map<String, String>> request = new HttpEntity<>(
+                                Map.of("email", "target@example.com"),
+                                headers);
+
+                ResponseEntity<Map> response = restTemplate.exchange(
+                                "/api/v1/organizations/" + organizationId + "/members",
+                                HttpMethod.POST,
+                                request,
+                                Map.class);
+
+                assertThat(response.getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+        }
+
+        @Test
+        void shouldAllowOrganizationMemberToListOrganizationMembers() throws Exception {
+                Map<String, String> owner = registerAndLogin();
+                Map<String, String> member = registerAndLogin();
+
+                String organizationId = createOrganization(owner);
+                addOrganizationMembership(organizationId, member, "ORG_MEMBER");
+
+                ResponseEntity<String> response = getOrganizationMembers(
+                                organizationId,
+                                member.get("accessToken"));
+
+                assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+                assertThat(response.getBody()).isNotNull();
+
+                List<Map<String, Object>> members = objectMapper.readValue(
+                                response.getBody(),
+                                new com.fasterxml.jackson.core.type.TypeReference<>() {
+                                });
+
+                assertThat(members).hasSize(2);
+                assertThat(members)
+                                .extracting(memberResponse -> memberResponse.get("userId"))
+                                .containsExactlyInAnyOrder(owner.get("userId"), member.get("userId"));
+
+                assertThat(members)
+                                .extracting(memberResponse -> memberResponse.get("organizationId"))
+                                .containsOnly(organizationId);
+
+                assertThat(members)
+                                .extracting(memberResponse -> memberResponse.get("createdAt"))
+                                .doesNotContainNull();
+        }
+
+        @Test
+        void shouldReturn403WhenNonMemberListsOrganizationMembers() {
+                Map<String, String> owner = registerAndLogin();
+                Map<String, String> outsider = registerAndLogin();
+
+                String organizationId = createOrganization(owner);
+
+                ResponseEntity<String> response = getOrganizationMembers(
+                                organizationId,
+                                outsider.get("accessToken"));
+
+                assertThat(response.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
         }
 }
