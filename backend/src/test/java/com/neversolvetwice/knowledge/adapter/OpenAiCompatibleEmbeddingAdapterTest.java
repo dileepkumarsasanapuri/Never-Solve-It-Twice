@@ -65,8 +65,9 @@ class OpenAiCompatibleEmbeddingAdapterTest {
                 server.expect(requestTo(BASE_URL + "/embeddings"))
                                 .andExpect(method(org.springframework.http.HttpMethod.POST))
                                 .andExpect(header(
-                                                "api-subscription-key",
-                                                API_KEY))
+                                                "Authorization",
+                                                "Bearer " + API_KEY))
+                                .andExpect(headerDoesNotExist("api-subscription-key"))
                                 .andExpect(content().contentTypeCompatibleWith(
                                                 MediaType.APPLICATION_JSON))
                                 .andExpect(jsonPath("$.model").value(MODEL))
@@ -237,6 +238,37 @@ class OpenAiCompatibleEmbeddingAdapterTest {
                 assertThrows(
                                 HttpServerErrorException.class,
                                 () -> adapter.embed("Some text"));
+
+                server.verify();
+        }
+
+        @Test
+        void shouldSendSubscriptionKeyHeaderForSarvamProvider() {
+
+                properties.setProvider("sarvam");
+
+                String response = """
+                                {
+                                  "data": [
+                                    {
+                                      "embedding": [0.1, 0.2, 0.3],
+                                      "index": 0
+                                    }
+                                  ]
+                                }
+                                """;
+
+                server.expect(requestTo(BASE_URL + "/embeddings"))
+                                .andExpect(method(org.springframework.http.HttpMethod.POST))
+                                .andExpect(header("api-subscription-key", API_KEY))
+                                .andExpect(headerDoesNotExist("Authorization"))
+                                .andRespond(withSuccess(
+                                                response,
+                                                MediaType.APPLICATION_JSON));
+
+                EmbeddingResult result = adapter.embed("Premium calculation failure");
+
+                assertEquals(3, result.dimensions());
 
                 server.verify();
         }

@@ -5,6 +5,7 @@ import java.util.Objects;
 
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
@@ -50,9 +51,7 @@ public class OpenAiCompatibleEmbeddingAdapter implements EmbeddingPort {
                                 .uri("/embeddings")
                                 .contentType(MediaType.APPLICATION_JSON)
                                 .accept(MediaType.APPLICATION_JSON)
-                                .headers(headers -> headers.set(
-                                                "api-subscription-key",
-                                                properties.getApiKey()))
+                                .headers(this::applyAuthentication)
                                 .body(request)
                                 .retrieve()
                                 .body(EmbeddingResponse.class);
@@ -99,6 +98,15 @@ public class OpenAiCompatibleEmbeddingAdapter implements EmbeddingPort {
         @Override
         public String modelName() {
                 return properties.getModel();
+        }
+
+        private void applyAuthentication(HttpHeaders headers) {
+                if ("sarvam".equalsIgnoreCase(properties.getProvider().trim())) {
+                        headers.set("api-subscription-key", properties.getApiKey());
+                        return;
+                }
+
+                headers.setBearerAuth(properties.getApiKey());
         }
 
         private record EmbeddingRequest(
