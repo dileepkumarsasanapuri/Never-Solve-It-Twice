@@ -1845,6 +1845,49 @@ class AuthIntegrationTest {
         }
 
         @Test
+        void shouldAllowOrganizationAdminToRevokeReviewerPermissionWhileChangingRoleToViewer() {
+                Map<String, String> owner = registerAndLogin();
+                Map<String, String> admin = registerAndLogin();
+                Map<String, String> target = registerAndLogin();
+
+                String organizationId = createOrganization(owner);
+                addOrganizationMembership(organizationId, admin, "ORG_ADMIN");
+                addOrganizationMembership(organizationId, target, "ORG_MEMBER");
+
+                ResponseEntity<Map> projectResponse = createProject(
+                                organizationId, owner.get("accessToken"),
+                                "Revoke Review and Demote", "revoke-review-" + UUID.randomUUID());
+
+                String projectId = projectResponse.getBody().get("id").toString();
+
+                addProjectMembership(
+                                projectId, admin, "PROJECT_MAINTAINER", false);
+
+                addProjectMember(
+                                organizationId, projectId, owner.get("accessToken"),
+                                getEmailForUser(target.get("userId")),
+                                "PROJECT_CONTRIBUTOR", true);
+
+                ResponseEntity<Map> response = updateProjectMember(
+                                organizationId, projectId, target.get("userId"),
+                                admin.get("accessToken"), "PROJECT_VIEWER", false);
+
+                assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+                assertThat(response.getBody().get("role")).isEqualTo("PROJECT_VIEWER");
+                assertThat(response.getBody().get("canReview")).isEqualTo(false);
+
+                String storedRole = jdbcTemplate.queryForObject(
+                                """
+                                                SELECT role FROM project_memberships
+                                                WHERE project_id = ? AND user_id = ?
+                                                """,
+                                String.class,
+                                UUID.fromString(projectId),
+                                UUID.fromString(target.get("userId")));
+
+                assertThat(storedRole).isEqualTo("PROJECT_VIEWER");
+        }
+        @Test
         void shouldAllowProjectMaintainerToUpdateOrdinaryMemberRole() {
                 Map<String, String> owner = registerAndLogin();
                 Map<String, String> maintainer = registerAndLogin();
@@ -1874,6 +1917,38 @@ class AuthIntegrationTest {
 
                 assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
                 assertThat(response.getBody().get("role")).isEqualTo("PROJECT_VIEWER");
+        }
+
+        @Test
+        void shouldAllowProjectMaintainerToChangeRoleWhilePreservingTargetReviewerPermission() {
+                Map<String, String> owner = registerAndLogin();
+                Map<String, String> maintainer = registerAndLogin();
+                Map<String, String> target = registerAndLogin();
+
+                String organizationId = createOrganization(owner);
+                addOrganizationMembership(organizationId, maintainer, "ORG_MEMBER");
+                addOrganizationMembership(organizationId, target, "ORG_MEMBER");
+
+                ResponseEntity<Map> projectResponse = createProject(
+                                organizationId, owner.get("accessToken"),
+                                "Preserve Review Permission", "preserve-review-" + UUID.randomUUID());
+
+                String projectId = projectResponse.getBody().get("id").toString();
+
+                addProjectMembership(projectId, maintainer, "PROJECT_MAINTAINER", false);
+
+                addProjectMember(
+                                organizationId, projectId, owner.get("accessToken"),
+                                getEmailForUser(target.get("userId")),
+                                "PROJECT_CONTRIBUTOR", true);
+
+                ResponseEntity<Map> response = updateProjectMember(
+                                organizationId, projectId, target.get("userId"),
+                                maintainer.get("accessToken"), "PROJECT_MAINTAINER", true);
+
+                assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+                assertThat(response.getBody().get("role")).isEqualTo("PROJECT_MAINTAINER");
+                assertThat(response.getBody().get("canReview")).isEqualTo(true);
         }
 
         @Test

@@ -370,14 +370,6 @@ public class ProjectService {
                                         "You do not have permission to update project members.");
                 }
 
-                // 5. Only organization owners/admins can grant or revoke review permission.
-                if (!isOrganizationAdmin
-                                && request.canReview() != callerMembership.isCanReview()) {
-                        throw new ResponseStatusException(
-                                        HttpStatus.FORBIDDEN,
-                                        "Only organization owners and admins can change review permission.");
-                }
-
                 // 6. Validate the requested final role and permission together.
                 if (request.role() == ProjectRole.PROJECT_VIEWER
                                 && request.canReview()) {
@@ -392,6 +384,15 @@ public class ProjectService {
                                 .orElseThrow(() -> new ResponseStatusException(
                                                 HttpStatus.NOT_FOUND,
                                                 "Project member not found."));
+
+                // Only organization owners/admins can grant or revoke review permission.
+                // Other authorized maintainers must preserve the target member's permission.
+                if (!isOrganizationAdmin
+                                && request.canReview() != targetMembership.isCanReview()) {
+                        throw new ResponseStatusException(
+                                        HttpStatus.FORBIDDEN,
+                                        "Only organization owners and admins can change review permission.");
+                }
 
                 // 8. Ensure the target account is active.
                 User targetUser = userRepository.findById(targetUserId)
@@ -416,9 +417,18 @@ public class ProjectService {
                                         "A project must have at least one maintainer.");
                 }
 
-                // 10. Apply the requested final state.
+                // 10. Apply the requested final state without violating entity invariants.
+                // Revoke reviewer permission before changing a reviewer to viewer.
+                if (targetMembership.isCanReview() && !request.canReview()) {
+                    targetMembership.changeReviewPermission(false);
+                }
+
                 targetMembership.changeRole(request.role());
-                targetMembership.changeReviewPermission(request.canReview());
+
+                // Grant reviewer permission only after the role is no longer viewer.
+                if (request.canReview() && !targetMembership.isCanReview()) {
+                    targetMembership.changeReviewPermission(true);
+                }
 
                 projectMembershipRepository.flush();
 
