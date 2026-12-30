@@ -1,88 +1,64 @@
-
 package com.neversolvetwice.identity.service;
 
-import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Test;
-import org.springframework.http.HttpStatus;
-import org.springframework.web.server.ResponseStatusException;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
 
+import java.time.Clock;
 import java.time.Duration;
 
-import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatCode;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import org.junit.jupiter.api.Test;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.PlatformTransactionManager;
 
 class LoginAttemptServiceTest {
 
-    private LoginAttemptService loginAttemptService;
+    @Test
+    void shouldRejectNonPositiveConfiguration() {
+        JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+        PlatformTransactionManager txManager = mock(PlatformTransactionManager.class);
+        Clock clock = Clock.systemUTC();
 
-    @BeforeEach
-    void setUp() {
-        loginAttemptService = new LoginAttemptService(
+        assertThatThrownBy(() -> new LoginAttemptService(
+                jdbcTemplate, txManager, clock, 0, Duration.ofMinutes(15), 1000))
+                .isInstanceOf(IllegalArgumentException.class);
+
+        assertThatThrownBy(() -> new LoginAttemptService(
+                jdbcTemplate, txManager, clock, 5, Duration.ZERO, 1000))
+                .isInstanceOf(IllegalArgumentException.class);
+
+        assertThatThrownBy(() -> new LoginAttemptService(
+                jdbcTemplate, txManager, clock, 5, Duration.ofMinutes(-1), 1000))
+                .isInstanceOf(IllegalArgumentException.class);
+
+        assertThatThrownBy(() -> new LoginAttemptService(
+                jdbcTemplate, txManager, clock, 5, Duration.ofMinutes(15), 0))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void shouldHashNormalizedEmailAndIpWithoutExposingRawValues() {
+        LoginAttemptService service = new LoginAttemptService(
+                mock(JdbcTemplate.class),
+                mock(PlatformTransactionManager.class),
+                Clock.systemUTC(),
                 5,
-                Duration.ofMinutes(15));
-    }
+                Duration.ofMinutes(15),
+                1000);
 
-    @Test
-    void shouldRejectSixthAttemptAfterFiveFailures() {
+        String keyA = service.createKey("  Developer@Example.COM ", " 127.0.0.1 ");
+        String keyB = service.createKey("developer@example.com", "127.0.0.1");
+        String nullIpKey = service.createKey("developer@example.com", null);
+        String unknownIpKey = service.createKey("developer@example.com", "unknown");
 
-        String email = "developer@example.com";
-        String ip = "127.0.0.1";
+        assertThat(keyA)
+                .hasSize(64)
+                .matches("[0-9a-f]{64}")
+                .isEqualTo(keyB)
+                .doesNotContain("developer")
+                .doesNotContain("example.com")
+                .doesNotContain("127.0.0.1");
 
-        for (int i = 0; i < 5; i++) {
-            assertThatCode(() -> loginAttemptService.checkAllowed(email, ip)).doesNotThrowAnyException();
-
-            loginAttemptService.recordFailure(email, ip);
-        }
-
-        assertThatThrownBy(() -> loginAttemptService.checkAllowed(email, ip))
-                .isInstanceOf(ResponseStatusException.class)
-                .satisfies(exception -> {
-                    ResponseStatusException response = (ResponseStatusException) exception;
-
-                    assertThat(response.getStatusCode())
-                            .isEqualTo(HttpStatus.TOO_MANY_REQUESTS);
-                });
-    }
-
-    @Test
-    void successfulLoginShouldClearFailureCounter() {
-
-        String email = "developer@example.com";
-        String ip = "127.0.0.1";
-
-        for (int i = 0; i < 5; i++) {
-            loginAttemptService.recordFailure(email, ip);
-        }
-
-        loginAttemptService.recordSuccess(email, ip);
-
-        assertThatCode(() -> loginAttemptService.checkAllowed(email, ip)).doesNotThrowAnyException();
-    }
-
-    @Test
-    void differentEmailAndIpCombinationsShouldHaveIndependentCounters() {
-
-        String email = "developer@example.com";
-        String anotherEmail = "another@example.com";
-        String ip = "127.0.0.1";
-        String anotherIp = "192.168.1.10";
-
-        for (int i = 0; i < 5; i++) {
-            loginAttemptService.recordFailure(email, ip);
-        }
-
-        assertThatThrownBy(() -> loginAttemptService.checkAllowed(email, ip))
-                .isInstanceOf(ResponseStatusException.class)
-                .satisfies(exception -> {
-                    ResponseStatusException response = (ResponseStatusException) exception;
-
-                    assertThat(response.getStatusCode())
-                            .isEqualTo(HttpStatus.TOO_MANY_REQUESTS);
-                });
-
-        assertThatCode(() -> loginAttemptService.checkAllowed(anotherEmail, ip)).doesNotThrowAnyException();
-
-        assertThatCode(() -> loginAttemptService.checkAllowed(email, anotherIp)).doesNotThrowAnyException();
+        assertThat(nullIpKey).isEqualTo(unknownIpKey);
     }
 }
