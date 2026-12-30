@@ -35,12 +35,13 @@ class IssueAnalysisResultTest {
                 "  Summary  ",
                 "  Root cause  ",
                 List.of(),
-                List.of(),
+                List.of("  Inspect logs  "),
                 List.of(),
                 0.75);
 
         assertEquals("Summary", result.summary());
         assertEquals("Root cause", result.probableRootCause());
+        assertEquals(List.of("Inspect logs"), result.investigationSteps());
     }
 
     @Test
@@ -85,7 +86,7 @@ class IssueAnalysisResultTest {
                 IllegalArgumentException.class,
                 () -> new IssueAnalysisResult(
                         "Summary", "Root cause",
-                        List.of(), List.of(), List.of(), -0.1));
+                        List.of(), List.of("Inspect logs"), List.of(), -0.1));
     }
 
     @Test
@@ -94,7 +95,7 @@ class IssueAnalysisResultTest {
                 IllegalArgumentException.class,
                 () -> new IssueAnalysisResult(
                         "Summary", "Root cause",
-                        List.of(), List.of(), List.of(), 1.1));
+                        List.of(), List.of("Inspect logs"), List.of(), 1.1));
     }
 
     @Test
@@ -103,7 +104,7 @@ class IssueAnalysisResultTest {
                 IllegalArgumentException.class,
                 () -> new IssueAnalysisResult(
                         "Summary", "Root cause",
-                        List.of(), List.of(), List.of(), Double.NaN));
+                        List.of(), List.of("Inspect logs"), List.of(), Double.NaN));
     }
 
     @Test
@@ -112,7 +113,7 @@ class IssueAnalysisResultTest {
                 IllegalArgumentException.class,
                 () -> new IssueAnalysisResult(
                         "Summary", "Root cause",
-                        List.of(), List.of(), List.of(),
+                        List.of(), List.of("Inspect logs"), List.of(),
                         Double.POSITIVE_INFINITY));
     }
 
@@ -146,8 +147,75 @@ class IssueAnalysisResultTest {
                         "Summary",
                         "Root cause",
                         null,
-                        List.of(),
+                        List.of("Inspect logs"),
                         List.of(),
                         0.8));
+    }
+
+    @Test
+    void shouldRejectEmptyInvestigationSteps() {
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> new IssueAnalysisResult(
+                        "Summary",
+                        "Root cause",
+                        List.of(),
+                        List.of(),
+                        List.of(),
+                        0.5));
+    }
+
+    @Test
+    void shouldRejectPlaceholderValues() {
+        for (String placeholder : List.of("...", "…", "N/A", "na", "none", "null", "TBD", "todo", "Unknown")) {
+            assertThrows(
+                    IllegalArgumentException.class,
+                    () -> new IssueAnalysisResult(
+                            placeholder,
+                            "Root cause",
+                            List.of(),
+                            List.of("Inspect logs"),
+                            List.of(),
+                            0.5));
+
+            assertThrows(
+                    IllegalArgumentException.class,
+                    () -> new IssueAnalysisResult(
+                            "Summary",
+                            placeholder,
+                            List.of(),
+                            List.of("Inspect logs"),
+                            List.of(),
+                            0.5));
+        }
+    }
+
+    @Test
+    void shouldOmitPlaceholderValuesFromOptionalLists() {
+        IssueAnalysisResult result = new IssueAnalysisResult(
+                "Connection error without stack trace",
+                "The root cause remains undetermined.",
+                List.of("Unknown", "Intermittent timeout"),
+                List.of("Collect full connection pool logs"),
+                List.of("None"),
+                0.2);
+
+        assertEquals(List.of("Intermittent timeout"), result.contributingFactors());
+        assertEquals(List.of(), result.suggestedFixes());
+    }
+
+    @Test
+    void shouldAcceptMeaningfulUncertaintyStatement() {
+        IssueAnalysisResult result = new IssueAnalysisResult(
+                "Connection error without stack trace",
+                "The root cause remains undetermined because the calculation inputs are unavailable.",
+                List.of(),
+                List.of("Collect full connection pool logs"),
+                List.of(),
+                0.2);
+
+        assertEquals(
+                "The root cause remains undetermined because the calculation inputs are unavailable.",
+                result.probableRootCause());
     }
 }

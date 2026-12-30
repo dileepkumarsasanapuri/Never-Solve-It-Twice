@@ -42,6 +42,13 @@ public class SarvamChatModelAdapter implements ChatModelPort {
             - Do not invent facts that are not supported by the issue.
             - Clearly distinguish hypotheses from established facts.
             - Provide practical, actionable investigation steps.
+            - Always provide at least one concrete, actionable investigation step.
+            - Investigation steps must explain specific checks that can be
+              performed using the available issue details and evidence.
+            - If the root cause is uncertain, provide steps to determine it.
+              Do not invent implementation details or claim that checks
+              have already been performed.
+            - Never return an empty investigationSteps array.
             - Suggest fixes relevant to the probable root cause.
             - Confidence must be a number between 0.0 and 1.0.
             - All required string fields must be non-empty and meaningful.
@@ -75,7 +82,10 @@ public class SarvamChatModelAdapter implements ChatModelPort {
                                     "items", Map.of("type", "string")),
                             "investigationSteps", Map.of(
                                     "type", "array",
-                                    "items", Map.of("type", "string")),
+                                    "minItems", 1,
+                                    "items", Map.of(
+                                            "type", "string",
+                                            "minLength", 1)),
                             "suggestedFixes", Map.of(
                                     "type", "array",
                                     "items", Map.of("type", "string")),

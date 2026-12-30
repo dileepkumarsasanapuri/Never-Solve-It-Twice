@@ -143,8 +143,7 @@ class KnowledgeIndexingWorkerTest {
         when(embeddingPort.modelName())
                 .thenReturn("test-model");
 
-        when(embeddingPort.embed(
-                "title: none | text: " + task.document()))
+        when(embeddingPort.embedDocument(task.document()))
                 .thenReturn(embedding);
 
         when(finalizationService.finalizeIndexing(task, embedding))
@@ -154,8 +153,7 @@ class KnowledgeIndexingWorkerTest {
 
         verify(heartbeatService).start(claimedEvent);
         verify(preparationService).prepare(claimedEvent);
-        verify(embeddingPort).embed(
-                "title: none | text: " + task.document());
+        verify(embeddingPort).embedDocument(task.document());
         verify(finalizationService)
                 .finalizeIndexing(task, embedding);
         verify(failureService, never())
@@ -208,8 +206,7 @@ class KnowledgeIndexingWorkerTest {
         when(embeddingPort.modelName())
                 .thenReturn("test-model");
 
-        when(embeddingPort.embed(
-                "title: none | text: " + task.document()))
+        when(embeddingPort.embedDocument(task.document()))
                 .thenThrow(new IllegalStateException(
                         "Embedding provider unavailable"));
 

@@ -231,6 +231,77 @@ public class LearningProposalController {
                 .body(response);
     }
 
+    @PostMapping("/{proposalId}/revoke")
+    public ResponseEntity<LearningProposalResponse> revokeProposal(
+            @PathVariable UUID organizationId,
+            @PathVariable UUID projectId,
+            @PathVariable UUID proposalId,
+            @Valid @RequestBody LearningReviewRequest request,
+            @RequestHeader(value = "If-Match", required = false) String ifMatch,
+            @AuthenticationPrincipal Jwt jwt) {
+
+        long expectedVersion = parseIfMatchVersion(ifMatch);
+        UUID authenticatedUserId = UUID.fromString(jwt.getSubject());
+
+        LearningProposalResponse response = learningProposalService.revokeProposal(
+                organizationId,
+                projectId,
+                proposalId,
+                request,
+                authenticatedUserId,
+                expectedVersion);
+
+        return ResponseEntity.ok()
+                .header("ETag", "\"" + response.version() + "\"")
+                .body(response);
+    }
+
+    @PostMapping("/{proposalId}/retry-indexing")
+    public ResponseEntity<LearningProposalResponse> retryIndexing(
+            @PathVariable UUID organizationId,
+            @PathVariable UUID projectId,
+            @PathVariable UUID proposalId,
+            @RequestHeader(value = "If-Match", required = false) String ifMatch,
+            @AuthenticationPrincipal Jwt jwt) {
+
+        long expectedVersion = parseIfMatchVersion(ifMatch);
+        UUID authenticatedUserId = UUID.fromString(jwt.getSubject());
+
+        LearningProposalResponse response = learningProposalService.retryIndexing(
+                organizationId,
+                projectId,
+                proposalId,
+                authenticatedUserId,
+                expectedVersion);
+
+        return ResponseEntity.accepted()
+                .header("ETag", "\"" + response.version() + "\"")
+                .body(response);
+    }
+
+    @PostMapping("/{proposalId}/reindex")
+    public ResponseEntity<LearningProposalResponse> reindexLearning(
+            @PathVariable UUID organizationId,
+            @PathVariable UUID projectId,
+            @PathVariable UUID proposalId,
+            @RequestHeader(value = "If-Match", required = false) String ifMatch,
+            @AuthenticationPrincipal Jwt jwt) {
+
+        long expectedVersion = parseIfMatchVersion(ifMatch);
+        UUID authenticatedUserId = UUID.fromString(jwt.getSubject());
+
+        LearningProposalResponse response = learningProposalService.reindexApprovedLearning(
+                organizationId,
+                projectId,
+                proposalId,
+                authenticatedUserId,
+                expectedVersion);
+
+        return ResponseEntity.accepted()
+                .header("ETag", "\"" + response.version() + "\"")
+                .body(response);
+    }
+
     private long parseIfMatchVersion(String ifMatch) {
         if (ifMatch == null || ifMatch.isBlank()) {
             throw new ResponseStatusException(

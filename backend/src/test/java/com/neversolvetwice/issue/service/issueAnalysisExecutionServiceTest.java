@@ -80,11 +80,12 @@ class IssueAnalysisExecutionServiceTest {
                                 .when(heartbeatService)
                                 .start(any(ClaimedIssueAnalysis.class));
 
-                lenient().when(knowledgeRetrievalService.searchForInvestigationWithMode(
+                lenient().when(knowledgeRetrievalService.searchForInvestigationWithPreferredComponent(
                                 any(UUID.class),
                                 any(UUID.class),
                                 any(UUID.class),
                                 anyString(),
+                                any(),
                                 any(),
                                 any(),
                                 eq(8)))
@@ -155,11 +156,12 @@ class IssueAnalysisExecutionServiceTest {
                                 knowledge.rollback(),
                                 knowledge.tags());
 
-                when(knowledgeRetrievalService.searchForInvestigationWithMode(
+                when(knowledgeRetrievalService.searchForInvestigationWithPreferredComponent(
                                 eq(claimed.organizationId()),
                                 eq(claimed.projectId()),
                                 eq(claimed.requestedBy()),
                                 anyString(),
+                                isNull(),
                                 eq(input.component()),
                                 isNull(),
                                 eq(8)))
@@ -182,11 +184,12 @@ class IssueAnalysisExecutionServiceTest {
 
                 String expectedJson = objectMapper.writeValueAsString(expectedReport);
 
-                verify(knowledgeRetrievalService).searchForInvestigationWithMode(
+                verify(knowledgeRetrievalService).searchForInvestigationWithPreferredComponent(
                                 eq(claimed.organizationId()),
                                 eq(claimed.projectId()),
                                 eq(claimed.requestedBy()),
                                 contains(input.title()),
+                                isNull(),
                                 eq(input.component()),
                                 isNull(),
                                 eq(8));
@@ -214,11 +217,12 @@ class IssueAnalysisExecutionServiceTest {
 
                 ClaimedIssueAnalysis claimed = createClaimedAnalysis();
 
-                when(knowledgeRetrievalService.searchForInvestigationWithMode(
+                when(knowledgeRetrievalService.searchForInvestigationWithPreferredComponent(
                                 any(UUID.class),
                                 any(UUID.class),
                                 any(UUID.class),
                                 anyString(),
+                                any(),
                                 any(),
                                 any(),
                                 eq(8)))
@@ -302,6 +306,38 @@ class IssueAnalysisExecutionServiceTest {
 
                 when(chatModelPort.analyze(input, List.of()))
                                 .thenThrow(new RuntimeException("Provider unavailable"));
+
+                assertDoesNotThrow(
+                                () -> executionService.execute(analysisId));
+
+                verify(lifecycleService).fail(
+                                analysisId,
+                                claimed.claimToken(),
+                                "AI_ANALYSIS_FAILED",
+                                "AI analysis could not be completed. Please try again.");
+
+                verify(lifecycleService, never()).complete(
+                                any(),
+                                any(),
+                                anyString());
+        }
+
+        @Test
+        void shouldMarkAnalysisFailedWhenProviderReturnsInvalidAnalysis() {
+
+                stubProviderMetadata();
+
+                ClaimedIssueAnalysis claimed = createClaimedAnalysis();
+
+                when(lifecycleService.claimById(
+                                analysisId,
+                                "test-provider",
+                                "test-model"))
+                                .thenReturn(claimed);
+
+                when(chatModelPort.analyze(input, List.of()))
+                                .thenThrow(new IllegalArgumentException(
+                                                "Summary must contain meaningful text."));
 
                 assertDoesNotThrow(
                                 () -> executionService.execute(analysisId));
@@ -485,6 +521,79 @@ class IssueAnalysisExecutionServiceTest {
 
                 verify(heartbeatService).start(claimed);
                 verify(heartbeatFuture).cancel(false);
+        }
+
+        @Test
+        void shouldNotApplyHardComponentFilterDuringInvestigationRetrieval() throws Exception {
+
+                ClaimedIssueAnalysis claimed = createClaimedAnalysis();
+
+                KnowledgeSearchResult relatedKnowledge = new KnowledgeSearchResult(
+                                UUID.randomUUID(),
+                                1,
+                                "Renewal calculation mismatch in billing service.",
+                                "Previous premium is added to the revised premium.",
+                                "Billing",
+                                "Shared premium formula drift.",
+                                "Recalculate using current terms.",
+                                null,
+                                List.of(),
+                                "Verified by tests.",
+                                null,
+                                null,
+                                List.of("premium"),
+                                Instant.parse("2026-12-27T10:00:00Z"));
+
+                InvestigationEvidence relatedEvidence = new InvestigationEvidence(
+                                relatedKnowledge.id(),
+                                1,
+                                KnowledgeApplicability.RELATED,
+                                "The issue and historical knowledge refer to different components.",
+                                relatedKnowledge.problem(),
+                                relatedKnowledge.symptoms(),
+                                relatedKnowledge.component(),
+                                relatedKnowledge.rootCause(),
+                                relatedKnowledge.resolutionSteps(),
+                                relatedKnowledge.preconditions(),
+                                relatedKnowledge.affectedVersions(),
+                                relatedKnowledge.verification(),
+                                relatedKnowledge.limitations(),
+                                relatedKnowledge.rollback(),
+                                relatedKnowledge.tags());
+
+                when(knowledgeRetrievalService.searchForInvestigationWithPreferredComponent(
+                                eq(claimed.organizationId()),
+                                eq(claimed.projectId()),
+                                eq(claimed.requestedBy()),
+                                anyString(),
+                                isNull(),
+                                eq(input.component()),
+                                isNull(),
+                                eq(8)))
+                                .thenReturn(new KnowledgeInvestigationSearchResult(
+                                                List.of(relatedKnowledge),
+                                                KnowledgeSearchMode.HYBRID));
+
+                when(evidenceFactory.create(input, relatedKnowledge))
+                                .thenReturn(relatedEvidence);
+
+                when(chatModelPort.analyze(input, List.of(relatedEvidence)))
+                                .thenReturn(result);
+
+                executionService.execute(claimed);
+
+                verify(knowledgeRetrievalService).searchForInvestigationWithPreferredComponent(
+                                eq(claimed.organizationId()),
+                                eq(claimed.projectId()),
+                                eq(claimed.requestedBy()),
+                                contains(input.component()),
+                                isNull(),
+                                eq(input.component()),
+                                isNull(),
+                                eq(8));
+
+                verify(evidenceFactory).create(input, relatedKnowledge);
+                verify(chatModelPort).analyze(input, List.of(relatedEvidence));
         }
 
         @Test

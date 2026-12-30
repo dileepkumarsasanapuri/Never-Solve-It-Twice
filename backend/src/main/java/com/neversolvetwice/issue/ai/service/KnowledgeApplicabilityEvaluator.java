@@ -53,11 +53,13 @@ public class KnowledgeApplicabilityEvaluator {
                     "The components match, but the issue version is unavailable and the historical knowledge specifies affected versions.");
         }
 
+        String normalizedIssueVersion = normalizeVersion(issueVersion);
+
         boolean versionMatches = affectedVersions.stream()
                 .filter(Objects::nonNull)
-                .map(KnowledgeApplicabilityEvaluator::normalize)
+                .map(KnowledgeApplicabilityEvaluator::normalizeVersion)
                 .filter(Objects::nonNull)
-                .anyMatch(version -> version.equalsIgnoreCase(issueVersion));
+                .anyMatch(version -> version.equalsIgnoreCase(normalizedIssueVersion));
 
         if (versionMatches) {
             return assessment(
@@ -77,6 +79,22 @@ public class KnowledgeApplicabilityEvaluator {
         return new KnowledgeApplicabilityAssessment(
                 applicability,
                 reason);
+    }
+
+    private static String normalizeVersion(String value) {
+        String normalized = normalize(value);
+
+        if (normalized == null) {
+            return null;
+        }
+
+        if (normalized.length() >= 2
+                && (normalized.charAt(0) == 'v' || normalized.charAt(0) == 'V')
+                && Character.isDigit(normalized.charAt(1))) {
+            return normalized.substring(1);
+        }
+
+        return normalized;
     }
 
     private static String normalize(String value) {

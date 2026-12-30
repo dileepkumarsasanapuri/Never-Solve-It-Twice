@@ -41,4 +41,22 @@ public interface OutboxEventRepository extends JpaRepository<OutboxEvent, UUID> 
       """)
   Optional<OutboxEvent> findByIdForUpdate(
       @Param("eventId") UUID eventId);
+
+  @Lock(LockModeType.PESSIMISTIC_WRITE)
+  @Query("""
+      SELECT event
+      FROM OutboxEvent event
+      WHERE event.organizationId = :organizationId
+        AND event.projectId = :projectId
+        AND event.aggregateId = :aggregateId
+        AND event.aggregateRevision = :aggregateRevision
+        AND event.embeddingModelId = :embeddingModelId
+        AND event.eventType = 'INDEX_LEARNING'
+      """)
+  Optional<OutboxEvent> findIndexEventForUpdate(
+      @Param("organizationId") UUID organizationId,
+      @Param("projectId") UUID projectId,
+      @Param("aggregateId") UUID aggregateId,
+      @Param("aggregateRevision") int aggregateRevision,
+      @Param("embeddingModelId") String embeddingModelId);
 }

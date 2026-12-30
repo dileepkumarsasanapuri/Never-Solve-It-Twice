@@ -118,11 +118,12 @@ public class IssueAnalysisExecutionService {
             try {
 
                 KnowledgeInvestigationSearchResult searchResult = knowledgeRetrievalService
-                        .searchForInvestigationWithMode(
+                        .searchForInvestigationWithPreferredComponent(
                                 claimedAnalysis.organizationId(),
                                 claimedAnalysis.projectId(),
                                 claimedAnalysis.requestedBy(),
                                 buildInvestigationQuery(input),
+                                null,
                                 input.component(),
                                 null,
                                 MAX_INVESTIGATION_RESULTS);

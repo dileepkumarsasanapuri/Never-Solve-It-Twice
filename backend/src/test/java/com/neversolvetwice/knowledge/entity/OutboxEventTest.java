@@ -203,4 +203,27 @@ class OutboxEventTest {
                         now.plusSeconds(1),
                         now.plusSeconds(120)));
     }
+
+    @Test
+    void shouldResetDeadLetteredEventForRetry() {
+        event.claim("worker-1", now, now.plusSeconds(60));
+        event.markDeadLettered("worker-1", now, "EMBEDDING_PROVIDER_ERROR");
+
+        Instant retryAt = now.plusSeconds(30);
+        event.resetForRetry(retryAt);
+
+        assertEquals(null, event.getDeadLetteredAt());
+        assertEquals(0, event.getAttempts());
+        assertEquals(retryAt, event.getNextAttemptAt());
+        assertEquals(null, event.getLastErrorCategory());
+        assertEquals(null, event.getLeaseOwner());
+        assertEquals(null, event.getLeaseExpiresAt());
+    }
+
+    @Test
+    void shouldRejectResetForNonDeadLetteredEvent() {
+        assertThrows(
+                IllegalStateException.class,
+                () -> event.resetForRetry(now));
+    }
 }

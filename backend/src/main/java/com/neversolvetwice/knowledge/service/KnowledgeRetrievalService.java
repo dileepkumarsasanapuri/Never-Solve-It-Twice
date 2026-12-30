@@ -5,6 +5,8 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -44,6 +46,8 @@ import com.neversolvetwice.project.repository.ProjectRepository;
 
 @Service
 public class KnowledgeRetrievalService {
+
+    private static final Logger log = LoggerFactory.getLogger(KnowledgeRetrievalService.class);
 
     private static final int MAX_PAGE_SIZE = 50;
     private static final int MAX_INVESTIGATION_RESULTS = 8;
@@ -131,45 +135,79 @@ public class KnowledgeRetrievalService {
         }
 
         Pageable pageable = createPageable(page, size);
+        String normalizedQuery = query.trim();
+        String normalizedComponent = normalizeOptional(component);
+        String normalizedTag = normalizeOptional(tag);
 
-        if (!embeddingProperties.isEnabled()
-                || !embeddingProperties.isConfigurationComplete()) {
-            throw new ResponseStatusException(
-                    HttpStatus.SERVICE_UNAVAILABLE,
-                    "Knowledge semantic search is not configured.");
-        }
+        boolean embeddingsConfigured = embeddingProperties.isEnabled()
+                && embeddingProperties.isConfigurationComplete();
 
-        EmbeddingPort embeddingPort = embeddingPortProvider.getIfAvailable();
+        EmbeddingPort embeddingPort = embeddingsConfigured
+                ? embeddingPortProvider.getIfAvailable()
+                : null;
 
         if (embeddingPort == null) {
-            throw new ResponseStatusException(
-                    HttpStatus.SERVICE_UNAVAILABLE,
-                    "Knowledge embedding provider is unavailable.");
+            return knowledgeRetrievalRepository.lexicalSearch(
+                    organizationId,
+                    projectId,
+                    normalizedComponent,
+                    normalizedTag,
+                    normalizedQuery,
+                    pageable);
         }
 
-        EmbeddingResult embedding = embeddingPort.embed(
-                "task: search result | query: " + query.trim());
+        float[] queryVector;
+        String embeddingModelId;
 
-        if (embedding.dimensions() != embeddingProperties.getDimensions()) {
-            throw new ResponseStatusException(
-                    HttpStatus.SERVICE_UNAVAILABLE,
-                    "Query embedding dimensions do not match the configured model.");
+        try {
+            EmbeddingResult embedding = embeddingPort.embedQuery(normalizedQuery);
+
+            if (embedding == null) {
+                throw new IllegalStateException("Embedding provider returned null.");
+            }
+
+            if (embedding.dimensions() != embeddingProperties.getDimensions()) {
+                throw new ResponseStatusException(
+                        HttpStatus.SERVICE_UNAVAILABLE,
+                        "Query embedding dimensions do not match the configured model.");
+            }
+
+            queryVector = toFloatArray(embedding);
+
+            String providerName = normalizeOptional(embeddingPort.providerName());
+            String modelName = normalizeOptional(embeddingPort.modelName());
+
+            if (providerName == null || modelName == null) {
+                throw new IllegalStateException(
+                        "Embedding provider name and model name must not be blank.");
+            }
+
+            embeddingModelId = providerName + ":" + modelName;
+        } catch (RuntimeException exception) {
+            log.warn(
+                    "Falling back to lexical knowledge search after embedding failure. "
+                            + "organizationId={}, projectId={}, errorType={}",
+                    organizationId,
+                    projectId,
+                    exception.getClass().getSimpleName());
+
+            return knowledgeRetrievalRepository.lexicalSearch(
+                    organizationId,
+                    projectId,
+                    normalizedComponent,
+                    normalizedTag,
+                    normalizedQuery,
+                    pageable);
         }
-
-        float[] queryVector = toFloatArray(embedding);
-
-        String embeddingModelId = embeddingPort.providerName().trim()
-                + ":"
-                + embeddingPort.modelName().trim();
 
         return knowledgeRetrievalRepository.search(
                 organizationId,
                 projectId,
-                normalizeOptional(component),
-                normalizeOptional(tag),
+                normalizedComponent,
+                normalizedTag,
                 embeddingModelId,
                 embeddingProperties.getDimensions(),
-                query.trim(),
+                normalizedQuery,
                 queryVector,
                 pageable);
     }
@@ -205,6 +243,28 @@ public class KnowledgeRetrievalService {
             String tag,
             int limit) {
 
+        return searchForInvestigationWithPreferredComponent(
+                organizationId,
+                projectId,
+                requestedBy,
+                query,
+                component,
+                null,
+                tag,
+                limit);
+    }
+
+    @Transactional(readOnly = true)
+    public KnowledgeInvestigationSearchResult searchForInvestigationWithPreferredComponent(
+            UUID organizationId,
+            UUID projectId,
+            UUID requestedBy,
+            String query,
+            String component,
+            String preferredComponent,
+            String tag,
+            int limit) {
+
         authorizeProjectAccess(organizationId, projectId, requestedBy);
 
         if (query == null || query.isBlank()) {
@@ -221,6 +281,7 @@ public class KnowledgeRetrievalService {
 
         String normalizedQuery = query.trim();
         String normalizedComponent = normalizeOptional(component);
+        String normalizedPreferredComponent = normalizeOptional(preferredComponent);
         String normalizedTag = normalizeOptional(tag);
 
         Pageable pageable = PageRequest.of(0, limit);
@@ -233,38 +294,74 @@ public class KnowledgeRetrievalService {
                 : null;
 
         if (embeddingPort == null) {
-            List<KnowledgeSearchResult> results =
-                    knowledgeRetrievalRepository.lexicalSearch(
-                            organizationId,
-                            projectId,
-                            normalizedComponent,
-                            normalizedTag,
-                            normalizedQuery,
-                            pageable)
-                            .getContent();
-
-            return new KnowledgeInvestigationSearchResult(
-                    results,
-                    KnowledgeSearchMode.LEXICAL);
+            return runLexicalInvestigationSearch(
+                    organizationId,
+                    projectId,
+                    normalizedComponent,
+                    normalizedPreferredComponent,
+                    normalizedTag,
+                    normalizedQuery,
+                    pageable);
         }
 
-        EmbeddingResult embedding = embeddingPort.embed(
-                "task: search result | query: " + normalizedQuery);
+        float[] queryVector;
+        String embeddingModelId;
 
-        if (embedding.dimensions() != embeddingProperties.getDimensions()) {
-            throw new ResponseStatusException(
-                    HttpStatus.SERVICE_UNAVAILABLE,
-                    "Query embedding dimensions do not match the configured model.");
+        try {
+            EmbeddingResult embedding = embeddingPort.embedQuery(normalizedQuery);
+
+            if (embedding == null) {
+                throw new IllegalStateException("Embedding provider returned null.");
+            }
+
+            if (embedding.dimensions() != embeddingProperties.getDimensions()) {
+                throw new ResponseStatusException(
+                        HttpStatus.SERVICE_UNAVAILABLE,
+                        "Query embedding dimensions do not match the configured model.");
+            }
+
+            queryVector = toFloatArray(embedding);
+
+            String providerName = normalizeOptional(embeddingPort.providerName());
+            String modelName = normalizeOptional(embeddingPort.modelName());
+
+            if (providerName == null || modelName == null) {
+                throw new IllegalStateException(
+                        "Embedding provider name and model name must not be blank.");
+            }
+
+            embeddingModelId = providerName + ":" + modelName;
+        } catch (RuntimeException exception) {
+            log.warn(
+                    "Falling back to lexical investigation search after embedding failure. "
+                            + "organizationId={}, projectId={}, errorType={}",
+                    organizationId,
+                    projectId,
+                    exception.getClass().getSimpleName());
+
+            return runLexicalInvestigationSearch(
+                    organizationId,
+                    projectId,
+                    normalizedComponent,
+                    normalizedPreferredComponent,
+                    normalizedTag,
+                    normalizedQuery,
+                    pageable);
         }
 
-        float[] queryVector = toFloatArray(embedding);
-
-        String embeddingModelId = embeddingPort.providerName().trim()
-                + ":"
-                + embeddingPort.modelName().trim();
-
-        List<KnowledgeSearchResult> results =
-                knowledgeRetrievalRepository.search(
+        List<KnowledgeSearchResult> results = (normalizedPreferredComponent != null
+                ? knowledgeRetrievalRepository.searchWithComponentBoost(
+                        organizationId,
+                        projectId,
+                        normalizedComponent,
+                        normalizedPreferredComponent,
+                        normalizedTag,
+                        embeddingModelId,
+                        embeddingProperties.getDimensions(),
+                        normalizedQuery,
+                        queryVector,
+                        pageable)
+                : knowledgeRetrievalRepository.search(
                         organizationId,
                         projectId,
                         normalizedComponent,
@@ -273,12 +370,44 @@ public class KnowledgeRetrievalService {
                         embeddingProperties.getDimensions(),
                         normalizedQuery,
                         queryVector,
-                        pageable)
-                        .getContent();
+                        pageable))
+                .getContent();
 
         return new KnowledgeInvestigationSearchResult(
                 results,
                 KnowledgeSearchMode.HYBRID);
+    }
+
+    private KnowledgeInvestigationSearchResult runLexicalInvestigationSearch(
+            UUID organizationId,
+            UUID projectId,
+            String component,
+            String preferredComponent,
+            String tag,
+            String query,
+            Pageable pageable) {
+
+        List<KnowledgeSearchResult> results = (preferredComponent != null
+                ? knowledgeRetrievalRepository.lexicalSearchWithComponentBoost(
+                        organizationId,
+                        projectId,
+                        component,
+                        preferredComponent,
+                        tag,
+                        query,
+                        pageable)
+                : knowledgeRetrievalRepository.lexicalSearch(
+                        organizationId,
+                        projectId,
+                        component,
+                        tag,
+                        query,
+                        pageable))
+                .getContent();
+
+        return new KnowledgeInvestigationSearchResult(
+                results,
+                KnowledgeSearchMode.LEXICAL);
     }
 
     @Transactional(readOnly = true)

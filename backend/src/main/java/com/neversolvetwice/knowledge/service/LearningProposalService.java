@@ -653,6 +653,302 @@ public class LearningProposalService {
         return LearningProposalResponse.from(approved);
     }
 
+    @Transactional
+    public LearningProposalResponse revokeProposal(
+            UUID organizationId,
+            UUID projectId,
+            UUID proposalId,
+            LearningReviewRequest request,
+            UUID authenticatedUserId,
+            long expectedVersion) {
+
+        if (!organizationRepository.existsById(organizationId)) {
+            throw new ResponseStatusException(
+                    HttpStatus.NOT_FOUND,
+                    "Organization not found.");
+        }
+
+        Project project = projectRepository.findById(projectId)
+                .filter(p -> p.getOrganizationId().equals(organizationId))
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND,
+                        "Project not found."));
+
+        if (!organizationMembershipRepository.existsByOrganizationIdAndUserId(
+                organizationId, authenticatedUserId)) {
+            throw new ResponseStatusException(
+                    HttpStatus.FORBIDDEN,
+                    "You are not a member of this organization.");
+        }
+
+        ProjectMembership membership = projectMembershipRepository
+                .findByProjectIdAndUserId(projectId, authenticatedUserId)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.FORBIDDEN,
+                        "You are not a member of this project."));
+
+        if (!membership.isCanReview()) {
+            throw new ResponseStatusException(
+                    HttpStatus.FORBIDDEN,
+                    "You do not have permission to revoke learnings.");
+        }
+
+        requireActiveProject(project);
+
+        LearningProposal proposal = learningProposalRepository.findById(proposalId)
+                .filter(p -> p.getOrganizationId().equals(organizationId)
+                        && p.getProjectId().equals(projectId))
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND,
+                        "Learning proposal not found."));
+
+        if (proposal.getVersion() != expectedVersion) {
+            throw new ResponseStatusException(
+                    HttpStatus.PRECONDITION_FAILED,
+                    "The proposal has changed. Fetch its latest version before revoking.");
+        }
+
+        if (proposal.getLifecycleStatus() != LearningLifecycleStatus.APPROVED) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Only approved learnings can be revoked.");
+        }
+
+        String reason = request.comments().trim();
+
+        if (reason.isEmpty()) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Revocation reason cannot be blank.");
+        }
+
+        proposal.revoke(authenticatedUserId, reason);
+
+        LearningReview review = new LearningReview(
+                organizationId,
+                projectId,
+                proposalId,
+                authenticatedUserId,
+                LearningReviewAction.REVOKED,
+                reason,
+                proposal.getRevision());
+
+        LearningProposal revoked = learningProposalRepository.saveAndFlush(proposal);
+        learningReviewRepository.saveAndFlush(review);
+
+        return LearningProposalResponse.from(revoked);
+    }
+
+    @Transactional
+    public LearningProposalResponse retryIndexing(
+            UUID organizationId,
+            UUID projectId,
+            UUID proposalId,
+            UUID authenticatedUserId,
+            long expectedVersion) {
+
+        if (!organizationRepository.existsById(organizationId)) {
+            throw new ResponseStatusException(
+                    HttpStatus.NOT_FOUND,
+                    "Organization not found.");
+        }
+
+        Project project = projectRepository.findById(projectId)
+                .filter(p -> p.getOrganizationId().equals(organizationId))
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND,
+                        "Project not found."));
+
+        if (!organizationMembershipRepository.existsByOrganizationIdAndUserId(
+                organizationId, authenticatedUserId)) {
+            throw new ResponseStatusException(
+                    HttpStatus.FORBIDDEN,
+                    "You are not a member of this organization.");
+        }
+
+        ProjectMembership membership = projectMembershipRepository
+                .findByProjectIdAndUserId(projectId, authenticatedUserId)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.FORBIDDEN,
+                        "You are not a member of this project."));
+
+        if (!membership.isCanReview()) {
+            throw new ResponseStatusException(
+                    HttpStatus.FORBIDDEN,
+                    "You do not have permission to retry knowledge indexing.");
+        }
+
+        requireActiveProject(project);
+
+        if (!embeddingProperties.isEnabled()
+                || !embeddingProperties.isConfigurationComplete()) {
+            throw new ResponseStatusException(
+                    HttpStatus.SERVICE_UNAVAILABLE,
+                    "Embedding must be enabled and fully configured before retrying indexing.");
+        }
+
+        LearningProposal proposal = learningProposalRepository
+                .findByIdAndOrganizationIdAndProjectIdForUpdate(
+                        proposalId, organizationId, projectId)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND,
+                        "Learning proposal not found."));
+
+        if (proposal.getVersion() != expectedVersion) {
+            throw new ResponseStatusException(
+                    HttpStatus.PRECONDITION_FAILED,
+                    "The proposal has changed. Fetch its latest version before retrying indexing.");
+        }
+
+        if (proposal.getLifecycleStatus() != LearningLifecycleStatus.APPROVED
+                || proposal.getIndexingStatus() != com.neversolvetwice.knowledge.entity.LearningIndexingStatus.FAILED) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Only approved learnings with failed indexing can be retried.");
+        }
+
+        String embeddingModelId = embeddingProperties.getProvider().trim()
+                + ":"
+                + embeddingProperties.getModel().trim();
+
+        OutboxEvent event = outboxEventRepository
+                .findIndexEventForUpdate(
+                        organizationId,
+                        projectId,
+                        proposalId,
+                        proposal.getRevision(),
+                        embeddingModelId)
+                .orElse(null);
+
+        if (event == null) {
+            event = new OutboxEvent(
+                    organizationId,
+                    projectId,
+                    proposalId,
+                    proposal.getRevision(),
+                    embeddingModelId);
+        } else if (event.getDeadLetteredAt() != null && event.getProcessedAt() == null) {
+            event.resetForRetry(java.time.Instant.now());
+        } else {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "The indexing event is not in a dead-lettered state.");
+        }
+
+        proposal.retryIndexing(proposal.getRevision());
+
+        LearningProposal retried = learningProposalRepository.saveAndFlush(proposal);
+        outboxEventRepository.saveAndFlush(event);
+
+        return LearningProposalResponse.from(retried);
+    }
+
+    @Transactional
+    public LearningProposalResponse reindexApprovedLearning(
+            UUID organizationId,
+            UUID projectId,
+            UUID proposalId,
+            UUID authenticatedUserId,
+            long expectedVersion) {
+
+        if (!organizationRepository.existsById(organizationId)) {
+            throw new ResponseStatusException(
+                    HttpStatus.NOT_FOUND,
+                    "Organization not found.");
+        }
+
+        Project project = projectRepository.findById(projectId)
+                .filter(p -> p.getOrganizationId().equals(organizationId))
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND,
+                        "Project not found."));
+
+        if (!organizationMembershipRepository.existsByOrganizationIdAndUserId(
+                organizationId, authenticatedUserId)) {
+            throw new ResponseStatusException(
+                    HttpStatus.FORBIDDEN,
+                    "You are not a member of this organization.");
+        }
+
+        ProjectMembership membership = projectMembershipRepository
+                .findByProjectIdAndUserId(projectId, authenticatedUserId)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.FORBIDDEN,
+                        "You are not a member of this project."));
+
+        if (!membership.isCanReview()) {
+            throw new ResponseStatusException(
+                    HttpStatus.FORBIDDEN,
+                    "You do not have permission to re-index learnings.");
+        }
+
+        requireActiveProject(project);
+
+        if (!embeddingProperties.isEnabled()
+                || !embeddingProperties.isConfigurationComplete()) {
+            throw new ResponseStatusException(
+                    HttpStatus.SERVICE_UNAVAILABLE,
+                    "Embedding must be enabled and fully configured before re-indexing.");
+        }
+
+        LearningProposal proposal = learningProposalRepository
+                .findByIdAndOrganizationIdAndProjectIdForUpdate(
+                        proposalId, organizationId, projectId)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND,
+                        "Learning proposal not found."));
+
+        if (proposal.getVersion() != expectedVersion) {
+            throw new ResponseStatusException(
+                    HttpStatus.PRECONDITION_FAILED,
+                    "The proposal has changed. Fetch its latest version before re-indexing.");
+        }
+
+        if (proposal.getLifecycleStatus() != LearningLifecycleStatus.APPROVED
+                || (proposal.getIndexingStatus() != com.neversolvetwice.knowledge.entity.LearningIndexingStatus.INDEXED
+                        && proposal.getIndexingStatus() != com.neversolvetwice.knowledge.entity.LearningIndexingStatus.FAILED)) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Only approved learnings that are indexed or failed can be re-indexed.");
+        }
+
+        String embeddingModelId = embeddingProperties.getProvider().trim()
+                + ":"
+                + embeddingProperties.getModel().trim();
+
+        OutboxEvent event = outboxEventRepository
+                .findIndexEventForUpdate(
+                        organizationId,
+                        projectId,
+                        proposalId,
+                        proposal.getRevision(),
+                        embeddingModelId)
+                .orElse(null);
+
+        if (event == null) {
+            event = new OutboxEvent(
+                    organizationId,
+                    projectId,
+                    proposalId,
+                    proposal.getRevision(),
+                    embeddingModelId,
+                    java.util.Map.of("reindex", true));
+        } else if (event.getDeadLetteredAt() != null && event.getProcessedAt() == null) {
+            event.resetForRetry(java.time.Instant.now());
+        } else {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "An indexing event already exists for the current embedding model and revision.");
+        }
+
+        proposal.requestReindex(proposal.getRevision());
+
+        LearningProposal saved = learningProposalRepository.saveAndFlush(proposal);
+        outboxEventRepository.saveAndFlush(event);
+
+        return LearningProposalResponse.from(saved);
+    }
+
     @Transactional(readOnly = true)
     public List<LearningProposalResponse> getProposals(
             UUID organizationId,
@@ -708,7 +1004,10 @@ public class LearningProposalService {
                         "Learning proposal not found."));
 
         return learningReviewRepository
-                .findAllByLearningIdOrderByCreatedAtDesc(proposalId)
+                .findAllByLearningIdAndProjectIdAndOrganizationIdOrderByCreatedAtDesc(
+                        proposalId,
+                        projectId,
+                        organizationId)
                 .stream()
                 .map(LearningReviewResponse::from)
                 .toList();

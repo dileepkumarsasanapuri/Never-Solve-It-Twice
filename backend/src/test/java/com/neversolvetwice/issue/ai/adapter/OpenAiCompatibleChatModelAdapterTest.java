@@ -349,4 +349,31 @@ class OpenAiCompatibleChatModelAdapterTest {
 
         server.verify();
     }
+
+    @Test
+    void shouldRejectTruncatedResponse() {
+        String response = """
+                {
+                  "choices": [
+                    {
+                      "finish_reason": "length",
+                      "message": {
+                        "role": "assistant",
+                        "content": "{\\"summary\\":\\"Truncated\\"}"
+                      }
+                    }
+                  ]
+                }
+                """;
+
+        server.expect(requestTo("https://api.groq.com/openai/v1/chat/completions"))
+                .andRespond(withSuccess(response, MediaType.APPLICATION_JSON));
+
+        IllegalStateException exception = assertThrows(
+                IllegalStateException.class,
+                () -> adapter.analyze(validInput()));
+
+        assertTrue(exception.getMessage().contains("truncated"));
+        server.verify();
+    }
 }

@@ -206,29 +206,80 @@ class KnowledgeRetrievalServiceTest {
     }
 
     @Test
-    void shouldRejectSemanticSearchWhenEmbeddingsAreDisabled() {
+    void shouldFallbackToLexicalSearchWhenEmbeddingsAreDisabled() {
         when(projectMembershipRepository
                 .existsByProjectIdAndUserId(projectId, userId))
                 .thenReturn(true);
 
-        ResponseStatusException exception = assertThrows(
-                ResponseStatusException.class,
-                () -> service.search(
-                        organizationId,
-                        projectId,
-                        userId,
-                        "premium calculation",
-                        null,
-                        null,
-                        0,
-                        10));
+        Page<KnowledgeSearchResult> expected = Page.empty(PageRequest.of(0, 10));
 
-        assertEquals(
-                HttpStatus.SERVICE_UNAVAILABLE,
-                exception.getStatusCode());
+        when(knowledgeRetrievalRepository.lexicalSearch(
+                organizationId,
+                projectId,
+                null,
+                null,
+                "premium calculation",
+                PageRequest.of(0, 10)))
+                .thenReturn(expected);
+
+        Page<KnowledgeSearchResult> actual = service.search(
+                organizationId,
+                projectId,
+                userId,
+                "premium calculation",
+                null,
+                null,
+                0,
+                10);
+
+        assertEquals(expected, actual);
 
         verifyNoInteractions(embeddingPortProvider);
-        verifyNoInteractions(knowledgeRetrievalRepository);
+        verify(knowledgeRetrievalRepository).lexicalSearch(
+                organizationId,
+                projectId,
+                null,
+                null,
+                "premium calculation",
+                PageRequest.of(0, 10));
+    }
+
+    @Test
+    void shouldFallbackToLexicalSearchWhenEmbeddingFailsInUserSearch() {
+        when(projectMembershipRepository
+                .existsByProjectIdAndUserId(projectId, userId))
+                .thenReturn(true);
+
+        configureEmbeddingProperties();
+
+        EmbeddingPort embeddingPort = org.mockito.Mockito.mock(EmbeddingPort.class);
+
+        when(embeddingPortProvider.getIfAvailable()).thenReturn(embeddingPort);
+        when(embeddingPort.embedQuery("premium calculation"))
+                .thenThrow(new RuntimeException("Embedding outage"));
+
+        Page<KnowledgeSearchResult> expected = Page.empty(PageRequest.of(0, 10));
+
+        when(knowledgeRetrievalRepository.lexicalSearch(
+                organizationId,
+                projectId,
+                null,
+                null,
+                "premium calculation",
+                PageRequest.of(0, 10)))
+                .thenReturn(expected);
+
+        Page<KnowledgeSearchResult> actual = service.search(
+                organizationId,
+                projectId,
+                userId,
+                "premium calculation",
+                null,
+                null,
+                0,
+                10);
+
+        assertEquals(expected, actual);
     }
 
     @Test
@@ -249,7 +300,7 @@ class KnowledgeRetrievalServiceTest {
         when(embeddingPortProvider.getIfAvailable())
                 .thenReturn(embeddingPort);
 
-        when(embeddingPort.embed("task: search result | query: premium calculation"))
+        when(embeddingPort.embedQuery("premium calculation"))
                 .thenReturn(new EmbeddingResult(List.of(1.0, 0.0, 0.0)));
 
         when(embeddingPort.providerName()).thenReturn("test");
@@ -281,7 +332,7 @@ class KnowledgeRetrievalServiceTest {
 
         assertEquals(expected, actual);
 
-        verify(embeddingPort).embed("task: search result | query: premium calculation");
+        verify(embeddingPort).embedQuery("premium calculation");
 
         org.mockito.ArgumentCaptor<float[]> vectorCaptor = org.mockito.ArgumentCaptor.forClass(float[].class);
 
@@ -693,7 +744,7 @@ class KnowledgeRetrievalServiceTest {
         when(embeddingPortProvider.getIfAvailable())
                 .thenReturn(embeddingPort);
 
-        when(embeddingPort.embed("task: search result | query: premium calculation"))
+        when(embeddingPort.embedQuery("premium calculation"))
                 .thenReturn(new EmbeddingResult(List.of(1.0, 0.0, 0.0)));
 
         when(embeddingPort.providerName()).thenReturn("test");
@@ -726,7 +777,7 @@ class KnowledgeRetrievalServiceTest {
 
         assertEquals(expected.getContent(), actual);
 
-        verify(embeddingPort).embed("task: search result | query: premium calculation");
+        verify(embeddingPort).embedQuery("premium calculation");
 
         verify(knowledgeRetrievalRepository).search(
                 eq(organizationId),
@@ -788,6 +839,174 @@ class KnowledgeRetrievalServiceTest {
         verifyNoInteractions(
                 knowledgeRetrievalRepository,
                 embeddingPortProvider);
+    }
+
+    @Test
+    void shouldFallbackToLexicalSearchWhenEmbeddingProviderThrows() {
+        when(projectMembershipRepository
+                .existsByProjectIdAndUserId(projectId, userId))
+                .thenReturn(true);
+
+        configureEmbeddingProperties();
+
+        EmbeddingPort embeddingPort =
+                org.mockito.Mockito.mock(EmbeddingPort.class);
+
+        when(embeddingPortProvider.getIfAvailable())
+                .thenReturn(embeddingPort);
+
+        when(embeddingPort.embedQuery("premium calculation"))
+                .thenThrow(new RuntimeException("Embedding service timeout"));
+
+        Page<KnowledgeSearchResult> expected =
+                Page.empty(PageRequest.of(0, 4));
+
+        when(knowledgeRetrievalRepository.lexicalSearch(
+                organizationId,
+                projectId,
+                "Policy",
+                "premium",
+                "premium calculation",
+                PageRequest.of(0, 4)))
+                .thenReturn(expected);
+
+        var actual = service.searchForInvestigationWithMode(
+                organizationId,
+                projectId,
+                userId,
+                "premium calculation",
+                "Policy",
+                "premium",
+                4);
+
+        assertEquals(
+                com.neversolvetwice.knowledge.model.KnowledgeSearchMode.LEXICAL,
+                actual.mode());
+        assertEquals(expected.getContent(), actual.results());
+
+        verify(knowledgeRetrievalRepository).lexicalSearch(
+                organizationId,
+                projectId,
+                "Policy",
+                "premium",
+                "premium calculation",
+                PageRequest.of(0, 4));
+    }
+
+    @Test
+    void shouldFallbackToLexicalSearchWhenEmbeddingDimensionsMismatch() {
+        when(projectMembershipRepository
+                .existsByProjectIdAndUserId(projectId, userId))
+                .thenReturn(true);
+
+        configureEmbeddingProperties();
+
+        EmbeddingPort embeddingPort =
+                org.mockito.Mockito.mock(EmbeddingPort.class);
+
+        when(embeddingPortProvider.getIfAvailable())
+                .thenReturn(embeddingPort);
+
+        when(embeddingPort.embedQuery("premium calculation"))
+                .thenReturn(new EmbeddingResult(List.of(1.0, 0.0)));
+
+        Page<KnowledgeSearchResult> expected =
+                Page.empty(PageRequest.of(0, 4));
+
+        when(knowledgeRetrievalRepository.lexicalSearch(
+                organizationId,
+                projectId,
+                null,
+                null,
+                "premium calculation",
+                PageRequest.of(0, 4)))
+                .thenReturn(expected);
+
+        var actual = service.searchForInvestigationWithMode(
+                organizationId,
+                projectId,
+                userId,
+                "premium calculation",
+                null,
+                null,
+                4);
+
+        assertEquals(
+                com.neversolvetwice.knowledge.model.KnowledgeSearchMode.LEXICAL,
+                actual.mode());
+        assertEquals(expected.getContent(), actual.results());
+
+        verify(knowledgeRetrievalRepository).lexicalSearch(
+                organizationId,
+                projectId,
+                null,
+                null,
+                "premium calculation",
+                PageRequest.of(0, 4));
+    }
+
+    @Test
+    void shouldFallbackToLexicalSearchWhenEmbeddingReturnsNullOrBlankMetadata() {
+        when(projectMembershipRepository
+                .existsByProjectIdAndUserId(projectId, userId))
+                .thenReturn(true);
+
+        configureEmbeddingProperties();
+
+        EmbeddingPort embeddingPort =
+                org.mockito.Mockito.mock(EmbeddingPort.class);
+
+        when(embeddingPortProvider.getIfAvailable())
+                .thenReturn(embeddingPort);
+
+        when(embeddingPort.embedQuery("premium calculation"))
+                .thenReturn(null);
+
+        Page<KnowledgeSearchResult> expected =
+                Page.empty(PageRequest.of(0, 4));
+
+        when(knowledgeRetrievalRepository.lexicalSearchWithComponentBoost(
+                organizationId,
+                projectId,
+                null,
+                "Policy",
+                null,
+                "premium calculation",
+                PageRequest.of(0, 4)))
+                .thenReturn(expected);
+
+        var actual = service.searchForInvestigationWithPreferredComponent(
+                organizationId,
+                projectId,
+                userId,
+                "premium calculation",
+                null,
+                "Policy",
+                null,
+                4);
+
+        assertEquals(
+                com.neversolvetwice.knowledge.model.KnowledgeSearchMode.LEXICAL,
+                actual.mode());
+        assertEquals(expected.getContent(), actual.results());
+
+        when(embeddingPort.embedQuery("premium calculation"))
+                .thenReturn(new EmbeddingResult(List.of(1.0, 0.0, 0.0)));
+        when(embeddingPort.providerName()).thenReturn("   ");
+
+        var blankProviderResult = service.searchForInvestigationWithPreferredComponent(
+                organizationId,
+                projectId,
+                userId,
+                "premium calculation",
+                null,
+                "Policy",
+                null,
+                4);
+
+        assertEquals(
+                com.neversolvetwice.knowledge.model.KnowledgeSearchMode.LEXICAL,
+                blankProviderResult.mode());
     }
 
     private void configureEmbeddingProperties() {

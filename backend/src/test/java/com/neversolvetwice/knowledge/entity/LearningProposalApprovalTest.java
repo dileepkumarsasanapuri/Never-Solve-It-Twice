@@ -195,6 +195,76 @@ class LearningProposalApprovalTest {
         }
 
         @Test
+        void revokeShouldRecordMetadataForApprovedLearning() {
+                LearningProposal proposal = createApprovedProposal();
+                UUID revokerId = UUID.randomUUID();
+
+                proposal.revoke(revokerId, "  Superseded by newer guidance.  ");
+
+                assertThat(proposal.getLifecycleStatus())
+                                .isEqualTo(LearningLifecycleStatus.REVOKED);
+                assertThat(proposal.getRevokedBy()).isEqualTo(revokerId);
+                assertThat(proposal.getRevokedAt()).isNotNull();
+                assertThat(proposal.getRevocationReason())
+                                .isEqualTo("Superseded by newer guidance.");
+        }
+
+        @Test
+        void revokeShouldRejectNonApprovedOrBlankReason() {
+                LearningProposal draft = createProposal(UUID.randomUUID());
+
+                assertThatThrownBy(() -> draft.revoke(UUID.randomUUID(), "Outdated"))
+                                .isInstanceOf(IllegalStateException.class)
+                                .hasMessageContaining("approved");
+
+                LearningProposal approved = createApprovedProposal();
+
+                assertThatThrownBy(() -> approved.revoke(UUID.randomUUID(), "   "))
+                                .isInstanceOf(IllegalArgumentException.class)
+                                .hasMessageContaining("reason");
+        }
+
+        @Test
+        void retryIndexingShouldTransitionFailedApprovedProposalToRetrying() {
+                LearningProposal proposal = createApprovedProposal();
+                proposal.startIndexing(1);
+                proposal.markIndexingFailed(1);
+
+                proposal.retryIndexing(1);
+
+                assertThat(proposal.getIndexingStatus())
+                                .isEqualTo(LearningIndexingStatus.RETRYING);
+        }
+
+        @Test
+        void retryIndexingShouldRejectNonFailedProposal() {
+                LearningProposal proposal = createApprovedProposal();
+
+                assertThatThrownBy(() -> proposal.retryIndexing(1))
+                                .isInstanceOf(IllegalStateException.class)
+                                .hasMessageContaining("failed");
+        }
+
+        @Test
+        void requestReindexShouldAllowIndexedAndFailedApprovedProposals() {
+                LearningProposal indexed = createApprovedProposal();
+                indexed.startIndexing(1);
+                indexed.markIndexed(1);
+
+                indexed.requestReindex(1);
+                assertThat(indexed.getIndexingStatus())
+                                .isEqualTo(LearningIndexingStatus.RETRYING);
+
+                LearningProposal failed = createApprovedProposal();
+                failed.startIndexing(1);
+                failed.markIndexingFailed(1);
+
+                failed.requestReindex(1);
+                assertThat(failed.getIndexingStatus())
+                                .isEqualTo(LearningIndexingStatus.RETRYING);
+        }
+
+        @Test
         void startIndexingShouldRejectAlreadyIndexedProposal() {
                 LearningProposal proposal = createApprovedProposal();
                 proposal.startIndexing(1);

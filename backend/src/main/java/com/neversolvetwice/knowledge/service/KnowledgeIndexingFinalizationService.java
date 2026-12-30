@@ -118,15 +118,27 @@ public class KnowledgeIndexingFinalizationService {
                     "Proposal must be processing before indexing can be finalized.");
         }
 
-        int rowsUpdated = knowledgeEmbeddingRepository.upsertIfNotOlder(
-                proposal.getId(),
-                proposal.getOrganizationId(),
-                proposal.getProjectId(),
-                task.revision(),
-                task.embeddingModelId(),
-                embeddingProperties.getDimensions(),
-                task.contentHash(),
-                embedding);
+        boolean isReindex = Boolean.TRUE.equals(event.getPayload().get("reindex"));
+
+        int rowsUpdated = isReindex
+                ? knowledgeEmbeddingRepository.upsertForReindex(
+                        proposal.getId(),
+                        proposal.getOrganizationId(),
+                        proposal.getProjectId(),
+                        task.revision(),
+                        task.embeddingModelId(),
+                        embeddingProperties.getDimensions(),
+                        task.contentHash(),
+                        embedding)
+                : knowledgeEmbeddingRepository.upsertIfNotOlder(
+                        proposal.getId(),
+                        proposal.getOrganizationId(),
+                        proposal.getProjectId(),
+                        task.revision(),
+                        task.embeddingModelId(),
+                        embeddingProperties.getDimensions(),
+                        task.contentHash(),
+                        embedding);
 
         if (rowsUpdated != 1) {
             throw new IllegalStateException(

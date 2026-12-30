@@ -45,6 +45,32 @@ public class KnowledgeEmbeddingRepository {
    )
             """;
 
+    private static final String REINDEX_UPSERT_SQL = """
+            INSERT INTO knowledge_embeddings (
+                learning_id,
+                organization_id,
+                project_id,
+                revision,
+                embedding_model_id,
+                dimensions,
+                content_hash,
+                embedding,
+                indexed_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+            ON CONFLICT (learning_id)
+            DO UPDATE SET
+                organization_id = EXCLUDED.organization_id,
+                project_id = EXCLUDED.project_id,
+                revision = EXCLUDED.revision,
+                embedding_model_id = EXCLUDED.embedding_model_id,
+                dimensions = EXCLUDED.dimensions,
+                content_hash = EXCLUDED.content_hash,
+                embedding = EXCLUDED.embedding,
+                indexed_at = CURRENT_TIMESTAMP
+            WHERE knowledge_embeddings.revision <= EXCLUDED.revision
+            """;
+
     private final JdbcTemplate jdbcTemplate;
 
     public KnowledgeEmbeddingRepository(JdbcTemplate jdbcTemplate) {
@@ -60,6 +86,57 @@ public class KnowledgeEmbeddingRepository {
      *         0 when an existing newer revision prevented the update.
      */
     public int upsertIfNotOlder(
+            UUID learningId,
+            UUID organizationId,
+            UUID projectId,
+            int revision,
+            String embeddingModelId,
+            int dimensions,
+            String contentHash,
+            EmbeddingResult embeddingResult) {
+
+        return executeUpsert(
+                UPSERT_SQL,
+                learningId,
+                organizationId,
+                projectId,
+                revision,
+                embeddingModelId,
+                dimensions,
+                contentHash,
+                embeddingResult);
+    }
+
+    /**
+     * Explicit model-migration re-index upsert.
+     *
+     * Allows replacing a same-revision embedding with a new embedding model,
+     * while still preventing older revisions from overwriting newer ones.
+     */
+    public int upsertForReindex(
+            UUID learningId,
+            UUID organizationId,
+            UUID projectId,
+            int revision,
+            String embeddingModelId,
+            int dimensions,
+            String contentHash,
+            EmbeddingResult embeddingResult) {
+
+        return executeUpsert(
+                REINDEX_UPSERT_SQL,
+                learningId,
+                organizationId,
+                projectId,
+                revision,
+                embeddingModelId,
+                dimensions,
+                contentHash,
+                embeddingResult);
+    }
+
+    private int executeUpsert(
+            String sql,
             UUID learningId,
             UUID organizationId,
             UUID projectId,
@@ -128,7 +205,7 @@ public class KnowledgeEmbeddingRepository {
                     PGvector.registerTypes(connection);
 
                     try (PreparedStatement statement =
-                            connection.prepareStatement(UPSERT_SQL)) {
+                            connection.prepareStatement(sql)) {
 
                         statement.setObject(1, learningId);
                         statement.setObject(2, organizationId);

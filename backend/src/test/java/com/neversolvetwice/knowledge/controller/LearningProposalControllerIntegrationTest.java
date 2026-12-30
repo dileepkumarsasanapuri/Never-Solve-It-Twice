@@ -76,6 +76,8 @@ class LearningProposalControllerIntegrationTest {
                 registry.add("ai.embedding.api-key", () -> "test-api-key");
                 registry.add("ai.embedding.model", () -> "test-embedding-v1");
                 registry.add("ai.embedding.dimensions", () -> "3");
+                registry.add("ai.worker.enabled", () -> "false");
+                registry.add("knowledge.worker.enabled", () -> "false");
         }
 
         @Autowired

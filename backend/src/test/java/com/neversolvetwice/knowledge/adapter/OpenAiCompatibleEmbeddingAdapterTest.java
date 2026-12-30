@@ -272,4 +272,43 @@ class OpenAiCompatibleEmbeddingAdapterTest {
 
                 server.verify();
         }
+
+        @Test
+        void shouldApplyEmbeddingGemmaPrefixesOnlyForEmbeddingGemmaModels() {
+                String response = """
+                                {
+                                  "data": [
+                                    {
+                                      "embedding": [0.1, 0.2, 0.3],
+                                      "index": 0
+                                    }
+                                  ]
+                                }
+                                """;
+
+                properties.setModel("embeddinggemma-2");
+                server.expect(requestTo(BASE_URL + "/embeddings"))
+                                .andExpect(jsonPath("$.input").value("task: search result | query: timeout"))
+                                .andRespond(withSuccess(response, MediaType.APPLICATION_JSON));
+
+                adapter.embedQuery("timeout");
+                server.verify();
+
+                server.reset();
+                server.expect(requestTo(BASE_URL + "/embeddings"))
+                                .andExpect(jsonPath("$.input").value("title: none | text: Pool exhausted"))
+                                .andRespond(withSuccess(response, MediaType.APPLICATION_JSON));
+
+                adapter.embedDocument("Pool exhausted");
+                server.verify();
+
+                properties.setModel("text-embedding-3-small");
+                server.reset();
+                server.expect(requestTo(BASE_URL + "/embeddings"))
+                                .andExpect(jsonPath("$.input").value("timeout"))
+                                .andRespond(withSuccess(response, MediaType.APPLICATION_JSON));
+
+                adapter.embedQuery("timeout");
+                server.verify();
+        }
 }

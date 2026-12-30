@@ -7,9 +7,14 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 import java.util.UUID;
 import java.util.Optional;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.Pageable;
@@ -39,25 +44,26 @@ public class KnowledgeRetrievalRepository {
               AND p.superseded_by_learning_id IS NULL
             """;
 
-    private static final String TEXT_CONTENT = """
-            to_tsvector(
-                'simple',
-                concat_ws(
-                    ' ',
-                    p.problem,
-                    p.symptoms,
-                    p.component,
-                    p.root_cause,
-                    p.resolution_steps,
-                    p.preconditions,
-                    p.verification,
-                    p.limitations,
-                    p.rollback,
-                    array_to_string(p.affected_versions, ' '),
-                    array_to_string(p.tags, ' ')
-                )
-            )
-            """;
+    private static final String TEXT_CONTENT = "p.search_vector";
+
+    private static final int MAX_LEXICAL_TERMS = 24;
+
+    private static final double MIN_HYBRID_RELEVANCE = 0.25;
+
+    private static final Pattern INVESTIGATION_LABEL_PREFIX = Pattern.compile(
+            "(?im)^\\s*(?:title|description|component|error signature|environment|affected version)\\s*:\\s*");
+
+    private static final Pattern LEXICAL_TOKEN = Pattern.compile(
+            "[A-Za-z0-9]+(?:[._-][A-Za-z0-9]+)*");
+
+    private static final Set<String> LEXICAL_STOPWORDS = Set.of(
+            "the", "and", "for", "with", "from", "that", "this", "was",
+            "are", "not", "has", "have", "during", "into", "when", "where",
+            "while", "will", "does", "did", "can", "could", "should",
+            "would", "may", "might", "about", "after", "before", "being",
+            "been", "also", "only", "than", "then", "they", "them",
+            "their", "there", "what", "which", "who", "or", "in", "on",
+            "at", "to", "of", "is", "it", "by", "as", "an", "be", "no");
 
     private final JdbcTemplate jdbcTemplate;
 
@@ -123,6 +129,31 @@ public class KnowledgeRetrievalRepository {
             float[] queryEmbedding,
             Pageable pageable) {
 
+        return searchWithComponentBoost(
+                organizationId,
+                projectId,
+                component,
+                null,
+                tag,
+                embeddingModelId,
+                dimensions,
+                query,
+                queryEmbedding,
+                pageable);
+    }
+
+    public Page<KnowledgeSearchResult> searchWithComponentBoost(
+            UUID organizationId,
+            UUID projectId,
+            String component,
+            String preferredComponent,
+            String tag,
+            String embeddingModelId,
+            int dimensions,
+            String query,
+            float[] queryEmbedding,
+            Pageable pageable) {
+
         if (embeddingModelId == null || embeddingModelId.isBlank()) {
             throw new IllegalArgumentException(
                     "Embedding model ID is required.");
@@ -136,6 +167,8 @@ public class KnowledgeRetrievalRepository {
         }
 
         PGvector vector = new PGvector(queryEmbedding);
+        String lexicalQuery = buildLexicalWebSearchQuery(query);
+        boolean boostComponent = preferredComponent != null && !preferredComponent.isBlank();
 
         StringBuilder where = new StringBuilder(BASE_FROM_WHERE);
         where.append("""
@@ -151,9 +184,16 @@ public class KnowledgeRetrievalRepository {
 
         appendFilters(where, parameters, component, tag);
 
-        String countSql = "SELECT COUNT(*) " + where;
+        String componentBoostSql = boostComponent
+                ? """
+                        + CASE
+                            WHEN LOWER(p.component) = LOWER(?) THEN 0.10
+                            ELSE 0.0
+                        END
+                        """
+                : "";
 
-        String contentSql = """
+        String scoredSql = """
                 SELECT
                     p.id,
                     p.revision,
@@ -169,6 +209,7 @@ public class KnowledgeRetrievalRepository {
                     p.rollback,
                     p.tags,
                     e.indexed_at,
+                    (e.embedding <=> ?::vector) AS vector_distance,
                     (
                         0.75 * (
                             1.0 - (e.embedding <=> ?::vector)
@@ -189,28 +230,57 @@ public class KnowledgeRetrievalRepository {
                                 )
                             )
                         )
+                        """ + componentBoostSql + """
                     ) AS relevance
-                """ + where + """
+                """ + where;
+
+        String countSql = "SELECT COUNT(*) FROM (" + scoredSql + ") scored WHERE scored.relevance >= ?";
+
+        String contentSql = """
+                SELECT
+                    id,
+                    revision,
+                    problem,
+                    symptoms,
+                    component,
+                    root_cause,
+                    resolution_steps,
+                    preconditions,
+                    affected_versions,
+                    verification,
+                    limitations,
+                    rollback,
+                    tags,
+                    indexed_at,
+                    relevance
+                FROM (
+                """ + scoredSql + """
+                ) scored
+                WHERE scored.relevance >= ?
                 ORDER BY
-                    relevance DESC,
-                    e.embedding <=> ?::vector ASC,
-                    e.indexed_at DESC,
-                    p.id ASC
+                    scored.relevance DESC,
+                    scored.vector_distance ASC,
+                    scored.indexed_at DESC,
+                    scored.id ASC
                 LIMIT ? OFFSET ?
                 """;
 
-        List<Object> contentParameters = new ArrayList<>();
-        contentParameters.add(vector);
-        contentParameters.add(query);
-        contentParameters.add(query);
-        contentParameters.addAll(parameters);
-        contentParameters.add(vector);
+        List<Object> baseParameters = new ArrayList<>();
+        baseParameters.add(vector);
+        baseParameters.add(vector);
+        baseParameters.add(lexicalQuery);
+        baseParameters.add(lexicalQuery);
+        if (boostComponent) {
+            baseParameters.add(preferredComponent.trim());
+        }
+        baseParameters.addAll(parameters);
+        baseParameters.add(MIN_HYBRID_RELEVANCE);
 
         return executePage(
                 countSql,
-                new ArrayList<>(parameters),
+                new ArrayList<>(baseParameters),
                 contentSql,
-                contentParameters,
+                new ArrayList<>(baseParameters),
                 pageable,
                 vector);
     }
@@ -223,10 +293,32 @@ public class KnowledgeRetrievalRepository {
             String query,
             Pageable pageable) {
 
+        return lexicalSearchWithComponentBoost(
+                organizationId,
+                projectId,
+                component,
+                null,
+                tag,
+                query,
+                pageable);
+    }
+
+    public Page<KnowledgeSearchResult> lexicalSearchWithComponentBoost(
+            UUID organizationId,
+            UUID projectId,
+            String component,
+            String preferredComponent,
+            String tag,
+            String query,
+            Pageable pageable) {
+
         if (query == null || query.isBlank()) {
             throw new IllegalArgumentException(
                     "Search query is required.");
         }
+
+        String lexicalQuery = buildLexicalWebSearchQuery(query);
+        boolean boostComponent = preferredComponent != null && !preferredComponent.isBlank();
 
         StringBuilder where = new StringBuilder(BASE_FROM_WHERE);
         where.append("  AND " + TEXT_CONTENT + """
@@ -236,11 +328,20 @@ public class KnowledgeRetrievalRepository {
         List<Object> parameters = new ArrayList<>();
         parameters.add(organizationId);
         parameters.add(projectId);
-        parameters.add(query);
+        parameters.add(lexicalQuery);
 
         appendFilters(where, parameters, component, tag);
 
         String countSql = "SELECT COUNT(*) " + where;
+
+        String componentBoostSql = boostComponent
+                ? """
+                        + CASE
+                            WHEN LOWER(p.component) = LOWER(?) THEN 0.25
+                            ELSE 0.0
+                        END
+                        """
+                : "";
 
         String contentSql = """
                 SELECT
@@ -258,10 +359,13 @@ public class KnowledgeRetrievalRepository {
                     p.rollback,
                     p.tags,
                     e.indexed_at,
-                    ts_rank(
-                        """ + TEXT_CONTENT + """
-                        ,
-                        websearch_to_tsquery('simple', ?)
+                    (
+                        ts_rank(
+                            """ + TEXT_CONTENT + """
+                            ,
+                            websearch_to_tsquery('simple', ?)
+                        )
+                        """ + componentBoostSql + """
                     ) AS relevance
                 """ + where + """
                 ORDER BY
@@ -272,7 +376,10 @@ public class KnowledgeRetrievalRepository {
                 """;
 
         List<Object> contentParameters = new ArrayList<>();
-        contentParameters.add(query);
+        contentParameters.add(lexicalQuery);
+        if (boostComponent) {
+            contentParameters.add(preferredComponent.trim());
+        }
         contentParameters.addAll(parameters);
 
         return executePage(
@@ -282,6 +389,31 @@ public class KnowledgeRetrievalRepository {
                 contentParameters,
                 pageable,
                 null);
+    }
+
+    static String buildLexicalWebSearchQuery(String rawQuery) {
+        String stripped = INVESTIGATION_LABEL_PREFIX
+                .matcher(rawQuery)
+                .replaceAll("");
+
+        Set<String> terms = new LinkedHashSet<>();
+        Matcher matcher = LEXICAL_TOKEN.matcher(stripped);
+
+        while (matcher.find() && terms.size() < MAX_LEXICAL_TERMS) {
+            String token = matcher.group().toLowerCase(Locale.ROOT);
+
+            if (token.length() < 2 || LEXICAL_STOPWORDS.contains(token)) {
+                continue;
+            }
+
+            terms.add(token);
+        }
+
+        if (terms.isEmpty()) {
+            return rawQuery.trim();
+        }
+
+        return String.join(" or ", terms);
     }
 
     private void appendFilters(

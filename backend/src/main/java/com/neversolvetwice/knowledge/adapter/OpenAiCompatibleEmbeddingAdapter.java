@@ -91,6 +91,41 @@ public class OpenAiCompatibleEmbeddingAdapter implements EmbeddingPort {
         }
 
         @Override
+        public EmbeddingResult embedQuery(String query) {
+                if (query == null || query.isBlank()) {
+                        throw new IllegalArgumentException(
+                                        "Query to embed must not be blank.");
+                }
+
+                String formatted = isEmbeddingGemma()
+                                ? "task: search result | query: " + query.trim()
+                                : query.trim();
+
+                return embed(formatted);
+        }
+
+        @Override
+        public EmbeddingResult embedDocument(String document) {
+                if (document == null || document.isBlank()) {
+                        throw new IllegalArgumentException(
+                                        "Document to embed must not be blank.");
+                }
+
+                String formatted = isEmbeddingGemma()
+                                ? "title: none | text: " + document
+                                : document;
+
+                return embed(formatted);
+        }
+
+        private boolean isEmbeddingGemma() {
+                String model = properties.getModel();
+                return model != null
+                                && model.trim().toLowerCase(java.util.Locale.ROOT)
+                                                .contains("embeddinggemma");
+        }
+
+        @Override
         public String providerName() {
                 return properties.getProvider();
         }

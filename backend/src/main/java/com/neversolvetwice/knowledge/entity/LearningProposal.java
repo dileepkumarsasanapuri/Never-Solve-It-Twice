@@ -313,6 +313,58 @@ public class LearningProposal {
         this.indexingStatus = LearningIndexingStatus.FAILED;
     }
 
+    /**
+     * Revokes an approved learning, removing it from retrieval.
+     *
+     * Policy: any authorized project reviewer (canReview=true) may revoke,
+     * including the original proposer, so flawed guidance can be withdrawn
+     * immediately even in single-reviewer teams. Every revocation records
+     * revoked_by, revoked_at, revocation_reason, and an append-only REVOKED
+     * review entry.
+     */
+    public void revoke(UUID reviewerId, String reason) {
+        if (lifecycleStatus != LearningLifecycleStatus.APPROVED) {
+            throw new IllegalStateException(
+                    "Only approved learnings can be revoked.");
+        }
+
+        if (reviewerId == null) {
+            throw new IllegalArgumentException("Reviewer ID is required.");
+        }
+
+        if (reason == null || reason.isBlank()) {
+            throw new IllegalArgumentException("Revocation reason is required.");
+        }
+
+        this.lifecycleStatus = LearningLifecycleStatus.REVOKED;
+        this.revokedBy = reviewerId;
+        this.revokedAt = Instant.now();
+        this.revocationReason = reason.trim();
+    }
+
+    public void retryIndexing(int eventRevision) {
+        requireApprovedRevision(eventRevision);
+
+        if (indexingStatus != LearningIndexingStatus.FAILED) {
+            throw new IllegalStateException(
+                    "Only failed indexing proposals can be retried.");
+        }
+
+        this.indexingStatus = LearningIndexingStatus.RETRYING;
+    }
+
+    public void requestReindex(int eventRevision) {
+        requireApprovedRevision(eventRevision);
+
+        if (indexingStatus != LearningIndexingStatus.INDEXED
+                && indexingStatus != LearningIndexingStatus.FAILED) {
+            throw new IllegalStateException(
+                    "Only indexed or failed approved learnings can be re-indexed.");
+        }
+
+        this.indexingStatus = LearningIndexingStatus.RETRYING;
+    }
+
     private void requireApprovedRevision(int eventRevision) {
         if (lifecycleStatus != LearningLifecycleStatus.APPROVED) {
             throw new IllegalStateException(

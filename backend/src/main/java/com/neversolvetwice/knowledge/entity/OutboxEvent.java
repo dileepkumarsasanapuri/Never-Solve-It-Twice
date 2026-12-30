@@ -85,6 +85,22 @@ public class OutboxEvent {
             UUID aggregateId,
             int aggregateRevision,
             String embeddingModelId) {
+        this(
+                organizationId,
+                projectId,
+                aggregateId,
+                aggregateRevision,
+                embeddingModelId,
+                Map.of());
+    }
+
+    public OutboxEvent(
+            UUID organizationId,
+            UUID projectId,
+            UUID aggregateId,
+            int aggregateRevision,
+            String embeddingModelId,
+            Map<String, Object> payload) {
 
         this.organizationId = organizationId;
         this.projectId = projectId;
@@ -93,7 +109,7 @@ public class OutboxEvent {
         this.aggregateRevision = aggregateRevision;
         this.eventType = "INDEX_LEARNING";
         this.embeddingModelId = embeddingModelId;
-        this.payload = Map.of();
+        this.payload = payload == null ? Map.of() : Map.copyOf(payload);
         this.attempts = 0;
         this.nextAttemptAt = Instant.now();
     }
@@ -179,6 +195,26 @@ public class OutboxEvent {
 
         this.deadLetteredAt = now;
         this.lastErrorCategory = errorCategory;
+        clearLease();
+    }
+
+    public void resetForRetry(Instant now) {
+        if (processedAt != null) {
+            throw new IllegalStateException("Processed events cannot be reset for retry.");
+        }
+
+        if (deadLetteredAt == null) {
+            throw new IllegalStateException("Only dead-lettered events can be reset for retry.");
+        }
+
+        if (now == null) {
+            throw new IllegalArgumentException("Current time is required.");
+        }
+
+        this.deadLetteredAt = null;
+        this.attempts = 0;
+        this.nextAttemptAt = now;
+        this.lastErrorCategory = null;
         clearLease();
     }
 

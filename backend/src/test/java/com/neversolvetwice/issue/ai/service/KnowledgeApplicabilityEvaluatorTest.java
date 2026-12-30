@@ -101,6 +101,26 @@ class KnowledgeApplicabilityEvaluatorTest {
     }
 
     @Test
+    void shouldMatchVersionWithOrWithoutLeadingVPrefix() {
+
+        KnowledgeApplicabilityAssessment withPrefix = evaluator.evaluate(
+                issue("Policy", "v2.1"),
+                knowledge("Policy", List.of("2.1")));
+
+        KnowledgeApplicabilityAssessment withoutPrefix = evaluator.evaluate(
+                issue("Policy", "2.1"),
+                knowledge("Policy", List.of("V2.1")));
+
+        KnowledgeApplicabilityAssessment nonVersionWord = evaluator.evaluate(
+                issue("Policy", "vista"),
+                knowledge("Policy", List.of("ista")));
+
+        assertEquals(KnowledgeApplicability.SUPPORTING, withPrefix.applicability());
+        assertEquals(KnowledgeApplicability.SUPPORTING, withoutPrefix.applicability());
+        assertEquals(KnowledgeApplicability.NOT_APPLICABLE, nonVersionWord.applicability());
+    }
+
+    @Test
     void shouldPreserveAnExplanationForEveryDecision() {
 
         KnowledgeApplicabilityAssessment result = evaluator.evaluate(

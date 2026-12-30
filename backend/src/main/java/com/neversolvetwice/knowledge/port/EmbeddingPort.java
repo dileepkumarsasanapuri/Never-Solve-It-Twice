@@ -6,6 +6,14 @@ public interface EmbeddingPort {
 
     EmbeddingResult embed(String text);
 
+    default EmbeddingResult embedQuery(String query) {
+        return embed(query);
+    }
+
+    default EmbeddingResult embedDocument(String document) {
+        return embed(document);
+    }
+
     String providerName();
 
     String modelName();
