@@ -3,6 +3,7 @@
 import { useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { getCsrfToken } from "@/features/auth/csrf-client";
+import { authFetch } from "@/features/auth/auth-fetch";
 
 type ProjectRole =
   | "PROJECT_MAINTAINER"
@@ -91,7 +92,7 @@ export function AddProjectMemberForm({
     try {
       const csrfToken = await getCsrfToken();
 
-      const response = await fetch(
+      const response = await authFetch(
         `/api/organizations/${organizationId}/projects/${projectId}/members`,
         {
           method: "POST",

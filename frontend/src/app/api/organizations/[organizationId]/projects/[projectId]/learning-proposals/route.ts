@@ -183,3 +183,41 @@ export async function POST(request: Request, context: RouteContext) {
     );
   }
 }
+
+export async function GET(
+  _request: Request,
+  context: RouteContext,
+) {
+  const { organizationId, projectId } = await context.params;
+
+  if (!isValidUuid(organizationId) || !isValidUuid(projectId)) {
+    return apiErrorResponse(
+      400,
+      "INVALID_ROUTE_IDS",
+      "Valid organization and project IDs are required.",
+    );
+  }
+
+  const accessToken = await getAccessToken();
+
+  if (!accessToken) {
+    return unauthenticatedResponse();
+  }
+
+  try {
+    const proposals = await backendRequest<LearningProposalResponse[]>(
+      `/api/v1/organizations/${organizationId}/projects/${projectId}/learning-proposals`,
+      { accessToken },
+    );
+
+    return NextResponse.json(proposals, {
+      headers: { "Cache-Control": "no-store" },
+    });
+  } catch (error) {
+    return backendErrorResponse(
+      error,
+      "LEARNING_PROPOSAL_LIST_ERROR",
+      "Unable to load learning proposals.",
+    );
+  }
+}

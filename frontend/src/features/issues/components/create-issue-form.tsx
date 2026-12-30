@@ -3,6 +3,7 @@
 import { useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { getCsrfToken } from "@/features/auth/csrf-client";
+import { authFetch } from "@/features/auth/auth-fetch";
 
 interface ApiErrorResponse {
   code: string;
@@ -93,7 +94,7 @@ export function CreateIssueForm({
     try {
       const csrfToken = await getCsrfToken();
 
-      const response = await fetch(
+      const response = await authFetch(
         `/api/organizations/${organizationId}/projects/${projectId}/issues`,
         {
           method: "POST",

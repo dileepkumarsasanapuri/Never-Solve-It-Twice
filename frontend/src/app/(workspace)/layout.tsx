@@ -1,6 +1,8 @@
 import { Suspense, type ReactNode } from "react";
 import Link from "next/link";
 import { LogoutButton } from "@/features/auth/components/logout-button";
+import { SessionRefreshGate } from "@/features/auth/components/session-refresh-gate";
+import { getAuthCookies } from "@/lib/server/auth-cookies";
 import { requireAuthenticatedUser } from "@/lib/server/session";
 
 export const instant = false;
@@ -10,6 +12,12 @@ async function AuthenticatedWorkspaceLayout({
 }: {
   children: ReactNode;
 }) {
+  const { accessToken, refreshToken } = await getAuthCookies();
+
+  if (!accessToken && refreshToken) {
+    return <SessionRefreshGate />;
+  }
+
   const user = await requireAuthenticatedUser();
 
   return (

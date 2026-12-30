@@ -2,47 +2,19 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { getCsrfToken } from "@/features/auth/csrf-client";
+import { authFetch } from "@/features/auth/auth-fetch";
 import {
   CreateLearningProposalForm,
   type LearningProposal,
 } from "@/features/learning-proposals/components/create-learning-proposal-form";
-
-type ResolutionStatus =
-  | "RECORDED"
-  | "PENDING_VERIFICATION"
-  | "VERIFIED"
-  | "VERIFICATION_FAILED"
-  | "WITHDRAWN";
-
-type VerificationOutcome = "SUCCESS" | "FAILURE";
-
-interface Resolution {
-  id: string;
-  organizationId: string;
-  projectId: string;
-  issueId: string;
-  authorId: string;
-  changeSummary: string;
-  resolutionSteps: string;
-  status: ResolutionStatus;
-  version: number;
-  createdAt: string;
-  updatedAt: string;
-}
-
-interface Verification {
-  id: string;
-  organizationId: string;
-  projectId: string;
-  resolutionId: string;
-  verifierId: string;
-  method: string;
-  outcome: VerificationOutcome;
-  evidenceSummary: string;
-  evidenceReference: string | null;
-  verifiedAt: string;
-  createdAt: string;
-}
+import {
+  isResolution,
+  isVerification,
+  type Resolution,
+  type ResolutionStatus,
+  type Verification,
+  type VerificationOutcome,
+} from "@/features/issues/resolution-types";
 
 interface ResolutionPanelProps {
   organizationId: string;
@@ -56,50 +28,6 @@ interface ResolutionPanelProps {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
-}
-
-function isResolution(value: unknown): value is Resolution {
-  if (!isRecord(value)) return false;
-
-  return (
-    typeof value.id === "string" &&
-    typeof value.organizationId === "string" &&
-    typeof value.projectId === "string" &&
-    typeof value.issueId === "string" &&
-    typeof value.authorId === "string" &&
-    typeof value.changeSummary === "string" &&
-    typeof value.resolutionSteps === "string" &&
-    typeof value.status === "string" &&
-    [
-      "RECORDED",
-      "PENDING_VERIFICATION",
-      "VERIFIED",
-      "VERIFICATION_FAILED",
-      "WITHDRAWN",
-    ].includes(value.status) &&
-    typeof value.version === "number" &&
-    typeof value.createdAt === "string" &&
-    typeof value.updatedAt === "string"
-  );
-}
-
-function isVerification(value: unknown): value is Verification {
-  if (!isRecord(value)) return false;
-
-  return (
-    typeof value.id === "string" &&
-    typeof value.organizationId === "string" &&
-    typeof value.projectId === "string" &&
-    typeof value.resolutionId === "string" &&
-    typeof value.verifierId === "string" &&
-    typeof value.method === "string" &&
-    (value.outcome === "SUCCESS" || value.outcome === "FAILURE") &&
-    typeof value.evidenceSummary === "string" &&
-    (typeof value.evidenceReference === "string" ||
-      value.evidenceReference === null) &&
-    typeof value.verifiedAt === "string" &&
-    typeof value.createdAt === "string"
-  );
 }
 
 async function apiRequest<T>(
@@ -120,7 +48,7 @@ async function apiRequest<T>(
   let response: Response;
 
   try {
-    response = await fetch(url, {
+    response = await authFetch(url, {
       method,
       headers,
       body: body ? JSON.stringify(body) : undefined,
@@ -379,24 +307,42 @@ export function ResolutionPanel({
         },
       );
 
-      if (!isVerification(result)) {
-        throw new Error("The server returned invalid verification data.");
+      if (!isResolution(result)) {
+        throw new Error("The server returned invalid resolution data.");
       }
 
+      setResolutions((current) =>
+        current.map((item) => item.id === result.id ? result : item),
+      );
       setVerificationTarget(null);
       setEvidenceSummary("");
       setEvidenceReference("");
+      setExpandedHistory(result.id);
 
-      await loadResolutions();
+      try {
+        const updatedHistory = await apiRequest<unknown>(
+          `${baseUrl}/${result.id}/verifications`,
+          "GET",
+        );
 
-      setHistories((current) => ({
-        ...current,
-        [result.resolutionId]: [
-          ...(current[result.resolutionId] ?? []),
-          result,
-        ],
-      }));
-      setExpandedHistory(result.resolutionId);
+        if (
+          !Array.isArray(updatedHistory) ||
+          !updatedHistory.every(isVerification)
+        ) {
+          throw new Error("The server returned invalid verification history.");
+        }
+
+        setHistories((current) => ({
+          ...current,
+          [result.id]: updatedHistory,
+        }));
+      } catch (historyError) {
+        setError(
+          historyError instanceof Error
+            ? `Verification was saved, but its history could not be refreshed: ${historyError.message}`
+            : "Verification was saved, but its history could not be refreshed.",
+        );
+      }
     } catch (cause) {
       setError(
         cause instanceof Error

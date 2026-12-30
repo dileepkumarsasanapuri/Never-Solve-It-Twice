@@ -2,6 +2,7 @@
 
 import { useState, type FormEvent } from "react";
 import { getCsrfToken } from "@/features/auth/csrf-client";
+import { authFetch } from "@/features/auth/auth-fetch";
 
 export interface LearningProposal {
   id: string;
@@ -153,7 +154,7 @@ export function CreateLearningProposalForm({
     try {
       const csrfToken = await getCsrfToken();
 
-      const response = await fetch(
+      const response = await authFetch(
         `/api/organizations/${organizationId}/projects/${projectId}/learning-proposals`,
         {
           method: "POST",

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { getCsrfToken } from "@/features/auth/csrf-client";
+import { authFetch } from "@/features/auth/auth-fetch";
 
 type AnalysisStatus = "QUEUED" | "PROCESSING" | "COMPLETED" | "FAILED";
 
@@ -495,7 +496,7 @@ export function InvestigationPanel({
       setError("");
 
       try {
-        const response = await fetch(historyUrl, {
+        const response = await authFetch(historyUrl, {
           method: "GET",
           credentials: "same-origin",
           cache: "no-store",
@@ -556,7 +557,7 @@ export function InvestigationPanel({
 
     async function pollAnalysis() {
       try {
-        const response = await fetch(analysisUrl(analysisId), {
+        const response = await authFetch(analysisUrl(analysisId), {
           method: "GET",
           credentials: "same-origin",
           cache: "no-store",
@@ -608,7 +609,7 @@ export function InvestigationPanel({
     try {
       const csrfToken = await getCsrfToken();
 
-      const response = await fetch(historyUrl, {
+      const response = await authFetch(historyUrl, {
         method: "POST",
         credentials: "same-origin",
         cache: "no-store",

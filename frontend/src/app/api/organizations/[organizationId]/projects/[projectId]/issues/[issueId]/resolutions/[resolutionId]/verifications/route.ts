@@ -17,6 +17,25 @@ interface RouteContext {
   }>;
 }
 
+interface ResolutionResponse {
+  id: string;
+  organizationId: string;
+  projectId: string;
+  issueId: string;
+  authorId: string;
+  changeSummary: string;
+  resolutionSteps: string;
+  status:
+    | "RECORDED"
+    | "PENDING_VERIFICATION"
+    | "VERIFIED"
+    | "VERIFICATION_FAILED"
+    | "WITHDRAWN";
+  version: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
 interface VerificationResponse {
   id: string;
   organizationId: string;
@@ -166,7 +185,7 @@ export async function POST(
   }
 
   try {
-    const verification = await backendRequest<VerificationResponse>(
+    const resolution = await backendRequest<ResolutionResponse>(
       `/api/v1/organizations/${ids.organizationId}/projects/${ids.projectId}/issues/${ids.issueId}/resolutions/${ids.resolutionId}/verifications`,
       {
         method: "POST",
@@ -180,8 +199,8 @@ export async function POST(
       },
     );
 
-    return NextResponse.json(verification, {
-      status: 201,
+    return NextResponse.json(resolution, {
+      status: 200,
       headers: { "Cache-Control": "no-store" },
     });
   } catch (error) {

@@ -3,6 +3,7 @@
 import { useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { getCsrfToken } from "@/features/auth/csrf-client";
+import { authFetch } from "@/features/auth/auth-fetch";
 
 interface ApiErrorResponse {
   code: string;
@@ -69,7 +70,7 @@ export function CreateOrganizationForm() {
     try {
       const csrfToken = await getCsrfToken();
 
-      const response = await fetch("/api/organizations", {
+      const response = await authFetch("/api/organizations", {
         method: "POST",
         credentials: "same-origin",
         cache: "no-store",

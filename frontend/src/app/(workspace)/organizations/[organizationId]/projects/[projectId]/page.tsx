@@ -6,6 +6,9 @@ import { getAuthCookies } from "@/lib/server/auth-cookies";
 import { AddProjectMemberForm } from "@/features/projects/components/add-project-member-form";
 import { UpdateProjectMemberForm } from "@/features/projects/components/update-project-member-form";
 import { CreateIssueForm } from "@/features/issues/components/create-issue-form";
+import { LearningProposalsSection } from "@/features/learning-proposals/components/learning-proposals-section";
+import { KnowledgeBrowser } from "@/features/knowledge/components/knowledge-browser";
+import { requireAuthenticatedUser } from "@/lib/server/session";
 
 export const instant = false;
 
@@ -75,6 +78,31 @@ interface ProjectMember {
   createdAt: string;
 }
 
+interface ProjectLearningProposal {
+  id: string;
+  organizationId: string;
+  projectId: string;
+  sourceResolutionId: string;
+  proposerId: string;
+  problem: string;
+  symptoms: string;
+  component: string;
+  rootCause: string;
+  resolutionSteps: string;
+  preconditions: string | null;
+  affectedVersions: string[];
+  verification: string;
+  limitations: string | null;
+  rollback: string | null;
+  tags: string[];
+  lifecycleStatus: string;
+  indexingStatus: string;
+  revision: number;
+  version: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
 interface PageProps {
   params: Promise<{
     organizationId: string;
@@ -121,6 +149,8 @@ async function ProjectDetails({
   if (!accessToken) {
     redirect("/login");
   }
+
+  const currentUser = await requireAuthenticatedUser();
 
   let organizations: OrganizationSummary[];
 
@@ -238,6 +268,29 @@ async function ProjectDetails({
         : "Unable to load project issues.";
   }
 
+  let proposals: ProjectLearningProposal[] = [];
+  let proposalsError: string | null = null;
+
+  try {
+    proposals = await backendRequest<ProjectLearningProposal[]>(
+      `/api/v1/organizations/${organizationId}/projects/${projectId}/learning-proposals`,
+      { accessToken },
+    );
+  } catch (error) {
+    if (error instanceof BackendApiError && error.status === 401) {
+      redirect("/login");
+    }
+
+    if (error instanceof BackendApiError && error.status === 404) {
+      notFound();
+    }
+
+    proposalsError =
+      error instanceof BackendApiError
+        ? error.message
+        : "Unable to load learning proposals.";
+  }
+
   return (
     <section aria-labelledby="project-heading">
       <nav
@@ -305,7 +358,15 @@ async function ProjectDetails({
           </p>
         </div>
 
-        {project.status === "ACTIVE" ? (
+        {project.status !== "ACTIVE" ? (
+          <p className="mt-5 text-sm text-muted">
+            This project is archived. New issues cannot be created.
+          </p>
+        ) : project.role === "PROJECT_VIEWER" ? (
+          <p className="mt-5 text-sm text-muted">
+            Project viewers have read-only access and cannot create issues.
+          </p>
+        ) : (
           <div className="mt-6 rounded-xl border border-border bg-surface p-5 sm:p-6">
             <h3 className="text-base font-semibold tracking-tight">
               Report an issue
@@ -318,10 +379,6 @@ async function ProjectDetails({
               projectId={projectId}
             />
           </div>
-        ) : (
-          <p className="mt-5 text-sm text-muted">
-            This project is archived. New issues cannot be created.
-          </p>
         )}
 
         <div className="mt-8">
@@ -389,6 +446,30 @@ async function ProjectDetails({
         </div>
       </div>
 
+      {proposalsError ? (
+        <div className="mt-12 max-w-4xl border-t border-border pt-8">
+          <h2 className="text-lg font-semibold tracking-tight">
+            Learning proposals
+          </h2>
+          <div className="mt-5">
+            <ErrorMessage message={proposalsError} />
+          </div>
+        </div>
+      ) : (
+        <LearningProposalsSection
+          organizationId={organizationId}
+          projectId={projectId}
+          proposals={proposals}
+          currentUserId={currentUser.userId}
+          canReview={project.canReview}
+          projectActive={project.status === "ACTIVE"}
+        />
+      )}
+
+      <KnowledgeBrowser
+        organizationId={organizationId}
+        projectId={projectId}
+      />
       {project.status === "ACTIVE" &&
       (organization.role === "ORG_OWNER" ||
         organization.role === "ORG_ADMIN" ||
