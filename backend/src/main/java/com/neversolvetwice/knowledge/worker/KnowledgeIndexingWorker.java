@@ -7,6 +7,8 @@ import java.util.concurrent.ScheduledFuture;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.slf4j.MDC;
+import com.neversolvetwice.common.filter.CorrelationIdFilter;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.core.task.TaskExecutor;
@@ -135,6 +137,7 @@ public class KnowledgeIndexingWorker {
             ClaimedOutboxEvent claimedEvent) {
 
         ScheduledFuture<?> heartbeat = null;
+        MDC.put(CorrelationIdFilter.MDC_KEY, "index-" + claimedEvent.eventId());
 
         try {
 
@@ -161,8 +164,7 @@ public class KnowledgeIndexingWorker {
                                 + "the claimed indexing event.");
             }
 
-            EmbeddingResult embedding = embeddingPort.embed(
-                    "title: none | text: " + task.document());
+            EmbeddingResult embedding = embeddingPort.embedDocument(task.document());
 
             boolean indexed = finalizationService.finalizeIndexing(
                     task,
@@ -199,6 +201,7 @@ public class KnowledgeIndexingWorker {
                 heartbeat.cancel(false);
             }
 
+            MDC.remove(CorrelationIdFilter.MDC_KEY);
             concurrencySlots.release();
         }
     }

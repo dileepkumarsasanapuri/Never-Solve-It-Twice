@@ -1,8 +1,8 @@
-﻿# Implementation Roadmap
+# Implementation Roadmap
 
-**Design baseline:** v0.4.1 proposal; formal design sign-off remains open.
-**Implementation status:** Backend implementation in progress.
-**Last updated:** 2026-12-21.
+**Design baseline:** v0.6.0 implementation-aligned; formal design sign-off remains open.
+**Implementation status:** Backend and Next.js 16 frontend implemented with Flyway V1–V13, GitHub Actions CI, reverse-proxy security options, bounded lease recovery, explicit re-indexing, and lexical fallback.
+**Last updated:** 2026-12-30.
 
 Implementation checkboxes indicate that the corresponding work has been implemented to the extent described. They do not independently establish phase acceptance. A phase remains open until its exit criteria have been demonstrated and recorded.
 
@@ -13,9 +13,11 @@ Implementation checkboxes indicate that the corresponding work has been implemen
 - [x] Record organization/project role model, independent `can_review` capability, project-only visibility, and no implicit `ORG_ADMIN` project access.
 - [x] Select application-managed authentication and refresh-token rotation/revocation contract.
 - [ ] Confirm PostgreSQL/pgvector deployment compatibility, including filtered HNSW iterative scans.
-- [x] Record Gemini cloud LLM and Ollama local development as the designed provider strategy, with replaceable provider ports.
+- [x] Record Sarvam AI as the primary cloud reasoning provider through the replaceable `ChatModelPort` abstraction.
+- [x] Record `sarvam-105b` as the currently configured chat model.
+- [x] Record the embedding provider as an independent integration through `EmbeddingPort`.
 - [ ] Select exact chat and embedding model IDs/dimensions; verify data handling, cost, latency, and API contracts.
-- [ ] Reconcile the designed Gemini/Ollama provider strategy with the current OpenAI-compatible chat adapter and Groq-compatible configuration defaults.
+- [ ] Validate provider data handling, cost, latency, structured-output behavior, and external API compatibility.
 - [ ] Reconcile canonical execution state terminology (`RUNNING`) with the implemented issue-analysis state (`PROCESSING`).
 - [ ] Finalize schema, canonical state transitions, and API OpenAPI contract, including feedback, membership, audit, and token lifecycle.
 - [x] Record MVP evidence and retention defaults, redaction, audit, and user PII tombstoning requirements.
@@ -29,7 +31,7 @@ Implementation checkboxes indicate that the corresponding work has been implemen
 - [x] Create Java 21 Spring Boot Maven application.
 - [x] Add package-by-feature structure for common, identity, issue, organization, and project modules.
 - [x] Configure PostgreSQL persistence and local Docker Compose.
-- [x] Add Flyway migrations V1–V7, including pgvector, identity/project, refresh tokens, issues/resolutions/verification records, append-only verification enforcement, issue analysis, and issue-analysis leases.
+- [x] Add Flyway migrations V1–V10, covering pgvector, identity/project, refresh tokens, issues/resolutions/verification records, append-only verification enforcement, issue analysis, issue-analysis leases, knowledge lifecycle, knowledge embeddings, and outbox dead-letter handling.
 - [x] Add common API error response and exception handling.
 - [ ] Complete correlation-ID behavior and verify its API/logging contract.
 - [ ] Verify PostgreSQL/pgvector deployment compatibility and filtered HNSW iterative scans.
@@ -67,34 +69,56 @@ Implementation checkboxes indicate that the corresponding work has been implemen
 
 ## Phase 4 — Knowledge lifecycle
 
-- [ ] Implement learning proposal model and draft extraction interface.
-- [ ] Implement reviewer queue and approve/reject/request-changes workflow.
-- [ ] Enforce distinct proposer/reviewer and source verification.
-- [ ] Implement optimistic versioning and content revisions.
-- [ ] Implement edit/resubmit, supersede, and revoke/deactivate behavior.
-- [ ] Add lifecycle, authorization, concurrency, and audit tests.
+### Implemented
 
-**Exit:** Only valid approved learnings can become indexable. Proposal and reviewer lifecycle acceptance evidence is recorded.
+- [x] Implement learning proposal persistence and lifecycle.
+- [x] Implement proposal creation from verified issue resolutions.
+- [x] Implement reviewer approval, rejection, and request-changes workflows.
+- [x] Enforce reviewer authorization and prevent self-review.
+- [x] Implement optimistic versioning and content revisions.
+- [x] Enforce approval against the current proposal revision.
+- [x] Connect approved proposals to asynchronous indexing through the transactional outbox.
+- [x] Add lifecycle, authorization, concurrency, and indexing-related tests.
+
+### Remaining acceptance evidence
+
+- [ ] Complete end-to-end proposal lifecycle acceptance.
+- [ ] Verify edit/resubmit, supersede, and revoke/deactivate behavior against the accepted product requirements.
+- [ ] Complete audit and reviewer-workflow acceptance evidence.
+
+**Exit:** Only valid approved learnings can become indexable. Proposal, reviewer, revision, and publication lifecycle acceptance evidence is recorded.
 
 ## Phase 5 — Retrieval foundation
 
-- [ ] Select embedding provider/model and dimensions.
-- [ ] Implement embedding adapter and redaction.
-- [ ] Add pgvector projection and PostgreSQL full-text search.
-- [ ] Implement hybrid retrieval and ranking.
-- [ ] Add authorized SQL filtering and query-plan tests.
-- [ ] Add deterministic applicability evaluator and provenance response.
-- [ ] Add retrieval quality and authorization tests.
+### Implemented
 
-**Exit:** Approved test learnings can be retrieved by paraphrased queries within project scope, with authorization and provenance verified.
+- [x] Implement a separate embedding provider abstraction and adapter.
+- [x] Add pgvector-backed knowledge embedding persistence.
+- [x] Implement PostgreSQL full-text search.
+- [x] Implement hybrid retrieval combining vector similarity and lexical search.
+- [x] Enforce project authorization and approved/current/indexed knowledge visibility.
+- [x] Implement deterministic knowledge applicability evaluation.
+- [x] Include structured investigation evidence and provenance in retrieval results.
+- [x] Add retrieval, authorization, indexing, and applicability tests.
+
+### Remaining implementation and acceptance evidence
+
+- [ ] Finalize and document the embedding model ID and dimensions for the target environment.
+- [ ] Complete retrieval quality benchmarking, including Recall@5 and precision@5.
+- [ ] Validate query plans and database performance under representative workloads.
+- [ ] Complete filtered retrieval and authorization acceptance evidence.
+- [ ] Validate provider-unavailable and embedding-failure behavior against the intended operational contract.
+
+**Exit:** Approved test learnings can be retrieved by paraphrased queries within project scope, with authorization, applicability, and provenance verified.
 
 ## Phase 6 — Durable workflows and AI
 
 ### Implemented foundation
 
-- [x] Add chat model port and OpenAI-compatible chat adapter.
+- [x] Add `ChatModelPort` and provider adapters.
+- [x] Integrate Sarvam AI using the `sarvam-105b` configuration.
 - [x] Add persisted issue-analysis records and API lifecycle.
-- [x] Add background issue-analysis worker.
+- [x] Add the background issue-analysis worker.
 - [x] Implement database-backed work claiming using PostgreSQL `SKIP LOCKED`.
 - [x] Implement claim ownership, leases, heartbeat renewal, and expired-lease recovery.
 - [x] Add bounded worker concurrency and executor rejection handling.
@@ -102,18 +126,28 @@ Implementation checkboxes indicate that the corresponding work has been implemen
 - [x] Add execution, worker, and heartbeat logging.
 - [x] Document issue-analysis worker operations.
 
-### Remaining workflow implementation
+### Implemented investigation and knowledge integration
 
-- [ ] Resolve the designed and implemented AI provider configuration discrepancy.
-- [ ] Reconcile execution-state terminology and lifecycle mapping.
-- [ ] Add the agent execution record and orchestrator contract.
-- [ ] Integrate authorized knowledge retrieval into issue analysis.
-- [ ] Add structured debugging and validated structured-output capability.
-- [ ] Add transactional outbox for asynchronous indexing.
-- [ ] Implement retry policy, idempotency, and reconciliation for downstream workflows.
-- [ ] Add learning extraction from verified issue resolutions.
-- [ ] Connect approved learning publication to indexing.
-- [ ] Add end-to-end workflow tests covering recovery and partial failures.
+- [x] Integrate authorized knowledge retrieval into issue analysis.
+- [x] Support hybrid and lexical retrieval modes.
+- [x] Add deterministic applicability assessment for retrieved knowledge.
+- [x] Construct structured investigation evidence from retrieved learnings.
+- [x] Pass investigation evidence to the chat model.
+- [x] Add structured investigation reports with a versioned JSON schema.
+- [x] Add transactional outbox processing for asynchronous knowledge indexing.
+- [x] Implement embedding generation and PostgreSQL/pgvector persistence.
+- [x] Add worker leases, heartbeats, retries, recovery, and failure handling for indexing.
+- [x] Connect approved learning publication to asynchronous indexing.
+- [x] Add tests for investigation execution, report serialization, retrieval integration, and workflow failures.
+
+### Remaining implementation and acceptance evidence
+
+- [ ] Determine whether a separate agent execution record and orchestrator contract are required for the MVP; document the decision.
+- [ ] Complete learning extraction and proposal workflow acceptance from verified resolutions.
+- [ ] Complete end-to-end issue-to-investigation-to-resolution-to-learning-to-retrieval tests.
+- [ ] Validate retry, idempotency, reconciliation, and partial-failure behavior across the complete workflow.
+- [ ] Reconcile remaining execution-state terminology and lifecycle documentation.
+- [ ] Complete provider and structured-output validation against the target external service.
 
 **Exit:** The complete issue → resolution → proposal → approval → indexing → retrieval flow works, with durable recovery, authorization, idempotency, and audit evidence.
 

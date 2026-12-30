@@ -1,8 +1,8 @@
-﻿# Never Solve It Twice — Architecture & Design Blueprint
+# Never Solve It Twice — Architecture & Design Blueprint
 
 **Design baseline:** v0.4.1 proposal
 **Design status:** Review clarifications applied; awaiting formal design sign-off
-**Implementation status:** Backend implementation in progress
+**Implementation status:** Backend baseline committed; additional backend changes under review; frontend not started
 **Last updated:** 2026-12-21
 
 ## Product
@@ -26,51 +26,64 @@ The system is not an autonomous coding agent, a generic chat wrapper, or a share
 7. [API specification](docs/design/api-specification.md)
 8. [Security design](docs/design/security-design.md)
 9. [Integration design](docs/design/integration-design.md)
-10. [Reliability](docs/operations/reliability.md)
-11. [Issue analysis worker operations](docs/operations/issue-analysis-worker.md)
-12. [Testing and benchmarks](docs/operations/testing-and-benchmarks.md)
-13. [Deployment](docs/architecture/deployment/deployment-design.md)
-14. [Sequences](docs/architecture/sequence/issue-analysis.md) and [publishing](docs/architecture/sequence/knowledge-publishing.md)
-15. [Roadmap](docs/planning/implementation-roadmap.md), [tracker](docs/planning/task-tracker.md), and [review checklist](docs/planning/design-review-checklist.md)
-16. [Architecture decisions](docs/architecture/decisions/README.md)
-17. [v0.3.0 review response](docs/planning/review-response-v0.3.0.md), [v0.4.0 review response](docs/planning/review-response-v0.4.0.md), [v0.4.1 review response](docs/planning/review-response-v0.4.1.md), and [changelog](CHANGELOG.md)
+10. [Frontend design](docs/design/frontend-design.md)
+11. [Reliability](docs/operations/reliability.md)
+12. [Issue analysis worker operations](docs/operations/issue-analysis-worker.md)
+13. [Testing and benchmarks](docs/operations/testing-and-benchmarks.md)
+14. [Deployment](docs/architecture/deployment/deployment-design.md)
+15. [Sequences](docs/architecture/sequence/issue-analysis.md) and [publishing](docs/architecture/sequence/knowledge-publishing.md)
+16. [Roadmap](docs/planning/implementation-roadmap.md), [tracker](docs/planning/task-tracker.md), and [review checklist](docs/planning/design-review-checklist.md)
+17. [Architecture decisions](docs/architecture/decisions/README.md)
+18. [v0.3.0 review response](docs/planning/review-response-v0.3.0.md), [v0.4.0 review response](docs/planning/review-response-v0.4.0.md), [v0.4.1 review response](docs/planning/review-response-v0.4.1.md), and [changelog](CHANGELOG.md)
 
 ## Architectural baseline
 
-- Backend: Java 21 + Spring Boot 3.x, Maven, modular monolith.
-- Frontend: Next.js + TypeScript.
-- System of record: PostgreSQL 16/17 with pgvector >= 0.8.0.
-- Semantic retrieval: `pgvector`; hybrid retrieval combines vector similarity with relational filters and PostgreSQL full-text search.
+- Backend: Java 21 + Spring Boot 3.5.x, Maven, modular monolith.
+- Frontend: Next.js App Router + TypeScript, using a same-origin Backend-for-Frontend (BFF), server-side token handling, and user-selectable light and dark themes. Frontend implementation has not started.
+- System of record: PostgreSQL 17 with pgvector 0.8.x.
+- Semantic retrieval: pgvector; hybrid retrieval combines vector similarity with relational filters and PostgreSQL full-text search.
 - Schema migrations: Flyway.
-- Designed AI integration: Gemini cloud inference and Ollama local development behind replaceable chat/embedding ports; exact model IDs and embedding model remain validation items.
-- Current backend AI implementation: an OpenAI-compatible chat adapter, currently configured with Groq-compatible defaults. This is an implementation choice that must be reconciled with the designed Gemini/Ollama provider strategy before the integration baseline is considered finalized.
-- Authentication: application-managed credentials, short-lived JWTs, rotating hashed refresh tokens.
+- Chat/reasoning provider: Sarvam AI through the `ChatModelPort` abstraction, currently configured for `sarvam-105b`.
+- Embedding provider: independent `EmbeddingPort` abstraction and separately configured embedding model. Chat and embedding provider selection are independent.
+- Authentication: application-managed credentials, short-lived JWT access tokens, and rotating hashed refresh tokens.
 - Authorization: explicit organization/project roles; project-only knowledge visibility; no implicit project access for `ORG_ADMIN`.
-- Evidence and retention: structured text + external references only; 30-day refresh-token cleanup, 90-day redacted execution retention, 24-hour revoked-embedding cleanup, and user PII tombstoning.
+- Evidence and retention: structured text and external references; no binary evidence uploads in the MVP.
+- Knowledge indexing: transactional outbox, asynchronous worker, embedding generation, and PostgreSQL/pgvector persistence.
 - Local development: Docker Compose.
 - Initial demo hosting: one application deployment plus managed or separately hosted PostgreSQL; AWS EC2 is an option, not a hard dependency.
 
-Meko, Qdrant, Weaviate, Pinecone, Redis, or another vector service may be evaluated later. None is required for the MVP. The `KnowledgeSearchPort` and `KnowledgeIndexPort` boundaries isolate retrieval/index mechanics, but PostgreSQL remains authoritative for approval, tenancy, and knowledge lifecycle state.
+PostgreSQL remains authoritative for approval, tenancy, knowledge lifecycle, and indexed knowledge state. A separate vector database or message broker is not required for the MVP.
 
 ## Implementation snapshot
 
 The backend implementation has progressed beyond the original design-only planning stage.
 
-The following implementation areas currently exist:
+The following implementation areas are implemented:
 
 - Spring Boot application foundation and common API error handling.
-- PostgreSQL persistence and Flyway migrations V1–V7.
-- Identity, authentication, JWT access tokens, refresh-token rotation and revocation, and login throttling.
-- Organization and project entities, membership management, and authorization.
-- Issue creation and retrieval.
+- PostgreSQL persistence, Flyway migrations V1–V10, and pgvector integration.
+- Identity, registration, authentication, JWT access tokens, refresh-token rotation and revocation, and login throttling.
+- Organization and project entities, membership management, and project-scoped authorization.
+- Issue creation, retrieval, and asynchronous issue-analysis lifecycle.
 - Resolution records and verification evidence, including append-only verification-record enforcement.
-- AI chat model abstraction and OpenAI-compatible adapter.
-- Asynchronous issue-analysis lifecycle and API.
-- Background issue-analysis worker with database-backed claiming, leases, heartbeats, recovery, bounded concurrency, failure handling, and operational documentation.
+- AI chat abstraction and Sarvam AI adapter using `sarvam-105b`.
+- Separate embedding abstraction and embedding adapter.
+- Knowledge proposal lifecycle, reviewer approval, rejection, and change requests.
+- Transactional outbox and asynchronous knowledge indexing.
+- Knowledge embeddings, PostgreSQL full-text search, and hybrid retrieval.
+- Bounded AI-assisted investigation using retrieved knowledge and structured investigation reports.
+- Worker leases, heartbeats, retries, recovery, bounded concurrency, and failure handling.
 
-The knowledge lifecycle, embedding/indexing pipeline, hybrid retrieval, complete issue-to-knowledge workflow, frontend, and final benchmark/demo acceptance remain outstanding.
+The backend has passed a full test run of 428 tests with zero failures and zero errors at the `22afdbd` implementation baseline.
 
-The implementation snapshot is not a declaration that the corresponding roadmap phases have passed their exit criteria. Phase completion requires recorded evidence in the task tracker.
+The following work remains:
+
+- Frontend application setup and implementation.
+- End-to-end validation of the complete user journey through the frontend.
+- Final benchmark, security, reliability, and demo acceptance evidence.
+- Reconciliation of remaining design and API documentation with the implemented backend where necessary.
+
+The implementation snapshot does not declare roadmap phases complete by itself. Phase completion requires recorded evidence in the task tracker.
 
 ## Non-negotiable invariants
 
@@ -87,10 +100,17 @@ The implementation snapshot is not a declaration that the corresponding roadmap 
 
 ## Current gate
 
-**Design sign-off remains open (Phase 0). Backend implementation is in progress.**
+**Backend implementation baseline established. Frontend design documented; frontend implementation is the next major development phase.**
 
-The v0.4.1 design baseline contains review clarifications but has not yet received formal sign-off. Implementation work has proceeded on the backend foundation, identity/access, issue/resolution, and issue-analysis execution capabilities.
+The backend implementation has been committed at `22afdbd`, with 428 tests passing at that baseline. The frontend design is documented in `docs/design/frontend-design.md` and awaits formal implementation-phase approval.
 
-Do not treat implementation as proof that every design decision or external integration has been validated. In particular, reconcile the current Groq-compatible chat configuration with the Gemini/Ollama design decision, validate the PostgreSQL/pgvector deployment target, and complete the remaining security, privacy, API-contract, and operational reviews.
+The current working tree also contains additional backend changes that have not yet been validated or committed. The committed test result must not be treated as validation of those changes.
 
-The task tracker and implementation roadmap are the authoritative records of implementation progress and outstanding acceptance evidence.
+Before the frontend implementation phase:
+
+- Reconcile the API specification and remaining design documents with the implemented backend.
+- Review and validate the current uncommitted backend changes separately.
+- Establish the frontend application structure, BFF integration, authentication flow, and design tokens according to the frontend design.
+- Record frontend implementation and acceptance evidence in the task tracker.
+
+The task tracker and implementation roadmap remain the authoritative records of implementation progress and outstanding acceptance evidence.

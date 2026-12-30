@@ -9,6 +9,8 @@ import com.neversolvetwice.issue.worker.config.AiWorkerProperties;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.slf4j.MDC;
+import com.neversolvetwice.common.filter.CorrelationIdFilter;
 
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.core.task.TaskExecutor;
@@ -98,6 +100,7 @@ public class IssueAnalysisWorker {
         try {
 
             taskExecutor.execute(() -> {
+                MDC.put(CorrelationIdFilter.MDC_KEY, "analysis-" + claimed.analysisId());
 
                 try {
 
@@ -112,6 +115,7 @@ public class IssueAnalysisWorker {
 
                 } finally {
 
+                    MDC.remove(CorrelationIdFilter.MDC_KEY);
                     executionSlots.release();
                 }
             });
