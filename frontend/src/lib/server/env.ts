@@ -1,5 +1,7 @@
 import "server-only";
 
+import { parseAllowedOrigins } from "@/features/auth/csrf-origin";
+
 function getRequiredEnv(name: string): string {
   const value = process.env[name]?.trim();
 
@@ -34,4 +36,5 @@ export const serverEnv = {
   backendApiUrl: validateBackendUrl(
     getRequiredEnv("BACKEND_API_URL"),
   ),
+  allowedOrigins: parseAllowedOrigins(process.env.ALLOWED_ORIGINS),
 };

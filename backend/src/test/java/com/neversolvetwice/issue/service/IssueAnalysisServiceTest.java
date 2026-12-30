@@ -9,6 +9,8 @@ import com.neversolvetwice.issue.repository.IssueRepository;
 import com.neversolvetwice.organization.repository.OrganizationMembershipRepository;
 import com.neversolvetwice.organization.repository.OrganizationRepository;
 import com.neversolvetwice.project.entity.Project;
+import com.neversolvetwice.project.entity.ProjectMembership;
+import com.neversolvetwice.project.entity.ProjectRole;
 import com.neversolvetwice.project.repository.ProjectMembershipRepository;
 import com.neversolvetwice.project.repository.ProjectRepository;
 
@@ -97,6 +99,15 @@ class IssueAnalysisServiceTest {
                                 .thenReturn(true);
         }
 
+        private void stubContributorMembership() {
+                ProjectMembership contributorMembership = mock(ProjectMembership.class);
+                when(contributorMembership.getRole())
+                                .thenReturn(ProjectRole.PROJECT_CONTRIBUTOR);
+                when(projectMembershipRepository
+                                .findByProjectIdAndUserId(projectId, userId))
+                                .thenReturn(Optional.of(contributorMembership));
+        }
+
         @Test
         void shouldCreateFirstAnalysisWithAttemptNumberOne() {
 
@@ -107,9 +118,7 @@ class IssueAnalysisServiceTest {
                                 .existsByOrganizationIdAndUserId(organizationId, userId))
                                 .thenReturn(true);
 
-                when(projectMembershipRepository
-                                .existsByProjectIdAndUserId(projectId, userId))
-                                .thenReturn(true);
+                stubContributorMembership();
 
                 when(issueRepository.findByIdAndProjectIdAndOrganizationId(
                                 issueId, projectId, organizationId))
@@ -160,9 +169,7 @@ class IssueAnalysisServiceTest {
                                 .existsByOrganizationIdAndUserId(organizationId, userId))
                                 .thenReturn(true);
 
-                when(projectMembershipRepository
-                                .existsByProjectIdAndUserId(projectId, userId))
-                                .thenReturn(true);
+                stubContributorMembership();
 
                 when(issueRepository.findByIdAndProjectIdAndOrganizationId(
                                 issueId, projectId, organizationId))
@@ -223,9 +230,7 @@ class IssueAnalysisServiceTest {
                                 .existsByOrganizationIdAndUserId(organizationId, userId))
                                 .thenReturn(true);
 
-                when(projectMembershipRepository
-                                .existsByProjectIdAndUserId(projectId, userId))
-                                .thenReturn(true);
+                stubContributorMembership();
 
                 when(issueRepository.findByIdAndProjectIdAndOrganizationId(
                                 issueId, projectId, organizationId))
@@ -341,7 +346,10 @@ class IssueAnalysisServiceTest {
         }
 
         @Test
-        void shouldRejectAnalysisRequestForArchivedProject() {
+        void shouldForbidProjectViewerFromRequestingAnalysis() {
+
+                com.neversolvetwice.project.entity.ProjectMembership viewerMembership =
+                                mock(com.neversolvetwice.project.entity.ProjectMembership.class);
 
                 when(projectRepository.findByIdForUpdate(projectId))
                                 .thenReturn(Optional.of(project));
@@ -351,8 +359,40 @@ class IssueAnalysisServiceTest {
                                 .thenReturn(true);
 
                 when(projectMembershipRepository
-                                .existsByProjectIdAndUserId(projectId, userId))
+                                .findByProjectIdAndUserId(projectId, userId))
+                                .thenReturn(Optional.of(viewerMembership));
+
+                when(viewerMembership.getRole())
+                                .thenReturn(com.neversolvetwice.project.entity.ProjectRole.PROJECT_VIEWER);
+
+                assertThatThrownBy(() -> issueAnalysisService.requestAnalysis(
+                                organizationId,
+                                projectId,
+                                issueId,
+                                userId))
+                                .isInstanceOf(ResponseStatusException.class)
+                                .satisfies(exception -> {
+                                        ResponseStatusException responseException = (ResponseStatusException) exception;
+
+                                        assertThat(responseException.getStatusCode().value())
+                                                        .isEqualTo(HttpStatus.FORBIDDEN.value());
+                                });
+
+                verify(issueAnalysisRepository, never())
+                                .saveAndFlush(any(IssueAnalysis.class));
+        }
+
+        @Test
+        void shouldRejectAnalysisRequestForArchivedProject() {
+
+                when(projectRepository.findByIdForUpdate(projectId))
+                                .thenReturn(Optional.of(project));
+
+                when(organizationMembershipRepository
+                                .existsByOrganizationIdAndUserId(organizationId, userId))
                                 .thenReturn(true);
+
+                stubContributorMembership();
 
                 project.archive();
 

@@ -2,6 +2,8 @@ import "server-only";
 
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { cookies } from "next/headers";
+import { isAllowedOrigin } from "@/features/auth/csrf-origin";
+import { serverEnv } from "./env";
 
 const CSRF_COOKIE = "nst_csrf_token";
 const CSRF_HEADER = "x-csrf-token";
@@ -37,7 +39,7 @@ export async function validateCsrfRequest(
 ): Promise<"INVALID_ORIGIN" | "CSRF_VALIDATION_FAILED" | null> {
   const origin = request.headers.get("origin");
 
-  if (!origin || origin !== new URL(request.url).origin) {
+  if (!isAllowedOrigin(origin, request.url, serverEnv.allowedOrigins)) {
     return "INVALID_ORIGIN";
   }
 

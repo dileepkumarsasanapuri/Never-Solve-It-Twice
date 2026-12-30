@@ -18,6 +18,14 @@ import java.util.HexFormat;
 import java.util.Iterator;
 import java.util.Map;
 
+/**
+ * In-memory per-(email, clientIp) failed-login throttling.
+ *
+ * Single-instance limitation: counters are local to one JVM and are not shared
+ * across replicas or preserved across restarts. Before multi-replica production
+ * deployment, replace with a distributed backing store (e.g., Redis or a
+ * PostgreSQL sliding-window table).
+ */
 @Service
 public class LoginAttemptService {
 

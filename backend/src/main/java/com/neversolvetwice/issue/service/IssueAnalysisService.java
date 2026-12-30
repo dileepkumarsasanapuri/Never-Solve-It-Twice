@@ -10,6 +10,8 @@ import com.neversolvetwice.issue.repository.IssueRepository;
 import com.neversolvetwice.organization.repository.OrganizationMembershipRepository;
 import com.neversolvetwice.organization.repository.OrganizationRepository;
 import com.neversolvetwice.project.entity.Project;
+import com.neversolvetwice.project.entity.ProjectMembership;
+import com.neversolvetwice.project.entity.ProjectRole;
 import com.neversolvetwice.project.entity.ProjectStatus;
 import com.neversolvetwice.project.repository.ProjectMembershipRepository;
 import com.neversolvetwice.project.repository.ProjectRepository;
@@ -64,6 +66,7 @@ public class IssueAnalysisService {
                 organizationId,
                 projectId,
                 authenticatedUserId,
+                true,
                 true);
 
         if (project.getStatus() != ProjectStatus.ACTIVE) {
@@ -118,6 +121,7 @@ public class IssueAnalysisService {
                 organizationId,
                 projectId,
                 authenticatedUserId,
+                false,
                 false);
 
         findIssue(organizationId, projectId, issueId);
@@ -144,6 +148,7 @@ public class IssueAnalysisService {
                 organizationId,
                 projectId,
                 authenticatedUserId,
+                false,
                 false);
 
         findIssue(organizationId, projectId, issueId);
@@ -165,7 +170,8 @@ public class IssueAnalysisService {
             UUID organizationId,
             UUID projectId,
             UUID authenticatedUserId,
-            boolean lockProject) {
+            boolean lockProject,
+            boolean requireWriteAccess) {
 
         if (!organizationRepository.existsById(organizationId)) {
             throw new ResponseStatusException(
@@ -200,15 +206,29 @@ public class IssueAnalysisService {
                     "You are not a member of this organization.");
         }
 
-        boolean isProjectMember = projectMembershipRepository
-                .existsByProjectIdAndUserId(
-                        projectId,
-                        authenticatedUserId);
+        if (requireWriteAccess) {
+            ProjectMembership membership = projectMembershipRepository
+                    .findByProjectIdAndUserId(projectId, authenticatedUserId)
+                    .orElseThrow(() -> new ResponseStatusException(
+                            HttpStatus.FORBIDDEN,
+                            "You are not a member of this project."));
 
-        if (!isProjectMember) {
-            throw new ResponseStatusException(
-                    HttpStatus.FORBIDDEN,
-                    "You are not a member of this project.");
+            if (membership.getRole() == ProjectRole.PROJECT_VIEWER) {
+                throw new ResponseStatusException(
+                        HttpStatus.FORBIDDEN,
+                        "Project viewers cannot request issue analyses.");
+            }
+        } else {
+            boolean isProjectMember = projectMembershipRepository
+                    .existsByProjectIdAndUserId(
+                            projectId,
+                            authenticatedUserId);
+
+            if (!isProjectMember) {
+                throw new ResponseStatusException(
+                        HttpStatus.FORBIDDEN,
+                        "You are not a member of this project.");
+            }
         }
 
         return project;

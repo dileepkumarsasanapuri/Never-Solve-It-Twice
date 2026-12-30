@@ -260,7 +260,7 @@ class IssueControllerIntegrationTest {
     }
 
     @Test
-    void shouldAllowProjectViewerToCreateIssue() {
+    void shouldForbidProjectViewerFromCreatingIssue() {
         Map<String, String> owner = registerAndLogin();
         Map<String, String> viewer = registerAndLogin();
 
@@ -281,10 +281,7 @@ class IssueControllerIntegrationTest {
                 projectId,
                 viewer.get("accessToken"));
 
-        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CREATED);
-        assertThat(response.getBody()).isNotNull();
-        assertThat(response.getBody().get("createdBy")).isEqualTo(viewer.get("userId"));
-        assertThat(response.getBody().get("status")).isEqualTo("OPEN");
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
     }
 
     @Test

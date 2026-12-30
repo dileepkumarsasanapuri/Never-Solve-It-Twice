@@ -18,6 +18,7 @@ import com.neversolvetwice.organization.repository.OrganizationMembershipReposit
 import com.neversolvetwice.organization.repository.OrganizationRepository;
 import com.neversolvetwice.project.entity.Project;
 import com.neversolvetwice.project.entity.ProjectMembership;
+import com.neversolvetwice.project.entity.ProjectRole;
 import com.neversolvetwice.project.entity.ProjectStatus;
 import com.neversolvetwice.project.repository.ProjectMembershipRepository;
 import com.neversolvetwice.project.repository.ProjectRepository;
@@ -67,8 +68,11 @@ public class ResolutionService {
             CreateResolutionRequest request,
             UUID authenticatedUserId) {
 
-        Project project = authorizeProjectAccess(
-                organizationId, projectId, authenticatedUserId);
+        Project project = authorizeProjectWriteAccess(
+                organizationId,
+                projectId,
+                authenticatedUserId,
+                "Project viewers cannot record resolutions.");
 
         requireActiveProject(project);
 
@@ -115,8 +119,11 @@ public class ResolutionService {
             UUID resolutionId,
             UUID authenticatedUserId) {
 
-        Project project = authorizeProjectAccess(
-                organizationId, projectId, authenticatedUserId);
+        Project project = authorizeProjectWriteAccess(
+                organizationId,
+                projectId,
+                authenticatedUserId,
+                "Project viewers cannot submit resolutions for verification.");
 
         requireActiveProject(project);
 
@@ -290,6 +297,49 @@ public class ResolutionService {
                 .orElseThrow(() -> new ResponseStatusException(
                         HttpStatus.NOT_FOUND,
                         "Resolution not found."));
+    }
+
+    private Project authorizeProjectWriteAccess(
+            UUID organizationId,
+            UUID projectId,
+            UUID authenticatedUserId,
+            String viewerErrorMessage) {
+
+        if (!organizationRepository.existsById(organizationId)) {
+            throw new ResponseStatusException(
+                    HttpStatus.NOT_FOUND,
+                    "Organization not found.");
+        }
+
+        Project project = projectRepository.findById(projectId)
+                .filter(p -> p.getOrganizationId().equals(organizationId))
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND,
+                        "Project not found."));
+
+        boolean isOrganizationMember = organizationMembershipRepository
+                .existsByOrganizationIdAndUserId(
+                        organizationId, authenticatedUserId);
+
+        if (!isOrganizationMember) {
+            throw new ResponseStatusException(
+                    HttpStatus.FORBIDDEN,
+                    "You are not a member of this organization.");
+        }
+
+        ProjectMembership membership = projectMembershipRepository
+                .findByProjectIdAndUserId(projectId, authenticatedUserId)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.FORBIDDEN,
+                        "You are not a member of this project."));
+
+        if (membership.getRole() == ProjectRole.PROJECT_VIEWER) {
+            throw new ResponseStatusException(
+                    HttpStatus.FORBIDDEN,
+                    viewerErrorMessage);
+        }
+
+        return project;
     }
 
     private Project authorizeProjectAccess(
