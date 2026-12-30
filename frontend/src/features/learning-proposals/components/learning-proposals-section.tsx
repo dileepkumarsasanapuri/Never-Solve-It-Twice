@@ -176,6 +176,9 @@ export function LearningProposalsSection({
   const [pendingProposalId, setPendingProposalId] = useState<string | null>(
     null,
   );
+  const [pendingIndexingAction, setPendingIndexingAction] = useState<
+    "retry-indexing" | "reindex" | null
+  >(null);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
 
@@ -417,16 +420,22 @@ export function LearningProposalsSection({
     }
   }
 
-  async function handleRetryIndexing(proposal: LearningProposal) {
+  async function handleIndexingAction(
+    proposal: LearningProposal,
+    action: "retry-indexing" | "reindex",
+  ) {
     setError(null);
     setSuccess(null);
     setPendingProposalId(proposal.id);
+    setPendingIndexingAction(action);
+
+    const isReindex = action === "reindex";
 
     try {
       const csrfToken = await getCsrfToken();
 
       const response = await authFetch(
-        `/api/organizations/${organizationId}/projects/${projectId}/learning-proposals/${proposal.id}/retry-indexing`,
+        `/api/organizations/${organizationId}/projects/${projectId}/learning-proposals/${proposal.id}/${action}`,
         {
           method: "POST",
           headers: {
@@ -448,20 +457,29 @@ export function LearningProposalsSection({
 
         throw new Error(
           responseErrorMessage(responseBody) ??
-            "Unable to retry indexing. Please try again.",
+            (isReindex
+              ? "Unable to re-index this learning. Please try again."
+              : "Unable to retry indexing. Please try again."),
         );
       }
 
-      setSuccess("Indexing retry queued.");
+      setSuccess(
+        isReindex
+          ? "Re-indexing queued with the currently configured embedding model."
+          : "Indexing retry queued.",
+      );
       router.refresh();
     } catch (requestError) {
       setError(
         requestError instanceof Error
           ? requestError.message
-          : "Unable to retry indexing. Check your connection and try again.",
+          : isReindex
+            ? "Unable to re-index this learning. Check your connection and try again."
+            : "Unable to retry indexing. Check your connection and try again.",
       );
     } finally {
       setPendingProposalId(null);
+      setPendingIndexingAction(null);
     }
   }
 
@@ -633,7 +651,16 @@ export function LearningProposalsSection({
               canReview &&
               projectActive &&
               proposal.lifecycleStatus === "APPROVED" &&
+              !proposal.supersededByLearningId &&
               proposal.indexingStatus === "FAILED";
+
+            const canReindex =
+              canReview &&
+              projectActive &&
+              proposal.lifecycleStatus === "APPROVED" &&
+              !proposal.supersededByLearningId &&
+              (proposal.indexingStatus === "INDEXED" ||
+                proposal.indexingStatus === "FAILED");
 
             const isEditing = editingProposalId === proposal.id && editDraft !== null;
 
@@ -1044,16 +1071,46 @@ export function LearningProposalsSection({
                   </p>
                 ) : null}
 
-                {canRetryIndexing ? (
+                {canRetryIndexing || canReindex ? (
                   <div className="mt-5 border-t border-border pt-5">
-                    <button
-                      type="button"
-                      onClick={() => handleRetryIndexing(proposal)}
-                      disabled={isSubmitting || anotherReviewIsSubmitting}
-                      className="rounded-lg border border-border px-4 py-2.5 text-sm font-medium hover:bg-background disabled:cursor-not-allowed disabled:opacity-60"
-                    >
-                      {isSubmitting ? "Retrying..." : "Retry indexing"}
-                    </button>
+                    <div className="flex flex-wrap items-center gap-3">
+                      {canRetryIndexing ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleIndexingAction(proposal, "retry-indexing")
+                          }
+                          disabled={isSubmitting || anotherReviewIsSubmitting}
+                          className="rounded-lg border border-border px-4 py-2.5 text-sm font-medium hover:bg-background disabled:cursor-not-allowed disabled:opacity-60"
+                        >
+                          {isSubmitting &&
+                          pendingIndexingAction === "retry-indexing"
+                            ? "Retrying..."
+                            : "Retry indexing"}
+                        </button>
+                      ) : null}
+
+                      {canReindex ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleIndexingAction(proposal, "reindex")
+                          }
+                          disabled={isSubmitting || anotherReviewIsSubmitting}
+                          className="rounded-lg border border-border px-4 py-2.5 text-sm font-medium hover:bg-background disabled:cursor-not-allowed disabled:opacity-60"
+                        >
+                          {isSubmitting && pendingIndexingAction === "reindex"
+                            ? "Re-indexing..."
+                            : "Re-index"}
+                        </button>
+                      ) : null}
+                    </div>
+                    {canReindex ? (
+                      <p className="mt-2 text-xs text-muted">
+                        Re-queues this learning for embedding with the currently
+                        configured model.
+                      </p>
+                    ) : null}
                   </div>
                 ) : null}
 

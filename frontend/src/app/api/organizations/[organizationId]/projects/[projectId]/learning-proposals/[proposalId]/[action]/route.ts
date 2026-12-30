@@ -134,8 +134,12 @@ export async function POST(request: Request, context: RouteContext) {
     } catch (error) {
       return backendErrorResponse(
         error,
-        "LEARNING_PROPOSAL_RETRY_ERROR",
-        "Unable to retry indexing for this learning.",
+        action === "reindex"
+          ? "LEARNING_PROPOSAL_REINDEX_ERROR"
+          : "LEARNING_PROPOSAL_RETRY_ERROR",
+        action === "reindex"
+          ? "Unable to re-index this learning."
+          : "Unable to retry indexing for this learning.",
       );
     }
   }
