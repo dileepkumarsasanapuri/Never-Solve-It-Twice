@@ -17,7 +17,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
-import org.mockito.InjectMocks;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
@@ -47,7 +47,7 @@ class OutboxEventFailureServiceTest {
         @Mock
         private LearningProposal proposal;
 
-        @InjectMocks
+        private SimpleMeterRegistry meterRegistry;
         private OutboxEventFailureService service;
 
         private UUID eventId;
@@ -58,6 +58,12 @@ class OutboxEventFailureServiceTest {
 
         @BeforeEach
         void setUp() {
+                meterRegistry = new SimpleMeterRegistry();
+                service = new OutboxEventFailureService(
+                                outboxEventRepository,
+                                learningProposalRepository,
+                                meterRegistry);
+
                 eventId = UUID.randomUUID();
                 learningId = UUID.randomUUID();
                 organizationId = UUID.randomUUID();
@@ -114,6 +120,7 @@ class OutboxEventFailureServiceTest {
                 verify(proposal).markIndexingRetry(1);
                 verify(learningProposalRepository).saveAndFlush(proposal);
                 verify(outboxEventRepository).saveAndFlush(event);
+                assertEquals(1.0, meterRegistry.counter("nst.knowledge.indexing.retries").count());
         }
 
         @Test
@@ -136,6 +143,7 @@ class OutboxEventFailureServiceTest {
                                 any(),
                                 any(),
                                 any());
+                assertEquals(1.0, meterRegistry.counter("nst.knowledge.indexing.dead_lettered").count());
         }
 
         @Test

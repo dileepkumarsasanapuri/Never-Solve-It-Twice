@@ -7,6 +7,7 @@ import com.neversolvetwice.issue.repository.IssueAnalysisRepository;
 import com.neversolvetwice.issue.repository.IssueRepository;
 import com.neversolvetwice.issue.worker.config.AiWorkerProperties;
 
+import io.micrometer.core.instrument.MeterRegistry;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -22,15 +23,18 @@ public class IssueAnalysisLifecycleService {
     private final IssueAnalysisRepository issueAnalysisRepository;
     private final IssueRepository issueRepository;
     private final AiWorkerProperties workerProperties;
+    private final MeterRegistry meterRegistry;
 
     public IssueAnalysisLifecycleService(
             IssueAnalysisRepository issueAnalysisRepository,
             IssueRepository issueRepository,
-            AiWorkerProperties workerProperties) {
+            AiWorkerProperties workerProperties,
+            MeterRegistry meterRegistry) {
 
         this.issueAnalysisRepository = issueAnalysisRepository;
         this.issueRepository = issueRepository;
         this.workerProperties = workerProperties;
+        this.meterRegistry = meterRegistry;
     }
 
     private ClaimedIssueAnalysis createClaim(
@@ -117,8 +121,15 @@ public class IssueAnalysisLifecycleService {
 
         Instant now = Instant.now();
 
-        issueAnalysisRepository.failExpiredLeases(now, MAX_LEASE_RECOVERIES);
-        issueAnalysisRepository.recoverExpiredLeases(now, MAX_LEASE_RECOVERIES);
+        int failedLeases = issueAnalysisRepository.failExpiredLeases(now, MAX_LEASE_RECOVERIES);
+        if (failedLeases > 0) {
+            meterRegistry.counter("nst.ai.analysis.lease.failed").increment(failedLeases);
+        }
+
+        int recoveredLeases = issueAnalysisRepository.recoverExpiredLeases(now, MAX_LEASE_RECOVERIES);
+        if (recoveredLeases > 0) {
+            meterRegistry.counter("nst.ai.analysis.lease.recovered").increment(recoveredLeases);
+        }
 
         Optional<IssueAnalysis> nextAnalysis = issueAnalysisRepository.findNextQueuedForUpdateSkipLocked();
 

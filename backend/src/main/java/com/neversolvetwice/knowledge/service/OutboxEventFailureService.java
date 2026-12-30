@@ -4,6 +4,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Optional;
 
+import io.micrometer.core.instrument.MeterRegistry;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -22,13 +23,16 @@ public class OutboxEventFailureService {
 
     private final OutboxEventRepository outboxEventRepository;
     private final LearningProposalRepository learningProposalRepository;
+    private final MeterRegistry meterRegistry;
 
     public OutboxEventFailureService(
             OutboxEventRepository outboxEventRepository,
-            LearningProposalRepository learningProposalRepository) {
+            LearningProposalRepository learningProposalRepository,
+            MeterRegistry meterRegistry) {
 
         this.outboxEventRepository = outboxEventRepository;
         this.learningProposalRepository = learningProposalRepository;
+        this.meterRegistry = meterRegistry;
     }
 
     @Transactional
@@ -113,6 +117,7 @@ public class OutboxEventFailureService {
                 errorCategory.trim());
 
         outboxEventRepository.saveAndFlush(event);
+        meterRegistry.counter("nst.knowledge.indexing.retries").increment();
     }
 
     private boolean isRetryableIndexingStatus(
@@ -154,5 +159,6 @@ public class OutboxEventFailureService {
                 errorCategory.trim());
 
         outboxEventRepository.saveAndFlush(event);
+        meterRegistry.counter("nst.knowledge.indexing.dead_lettered").increment();
     }
 }

@@ -1,5 +1,6 @@
 package com.neversolvetwice.issue.service;
 
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.neversolvetwice.issue.ai.model.InvestigationEvidence;
 import com.neversolvetwice.issue.ai.model.IssueAnalysisInput;
@@ -99,7 +100,8 @@ class IssueAnalysisExecutionServiceTest {
                                 chatModelPort,
                                 knowledgeRetrievalService,
                                 evidenceFactory,
-                                objectMapper);
+                                objectMapper,
+                                new SimpleMeterRegistry());
         }
 
         private void stubProviderMetadata() {

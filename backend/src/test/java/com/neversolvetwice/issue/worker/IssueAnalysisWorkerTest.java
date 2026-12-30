@@ -1,5 +1,6 @@
 package com.neversolvetwice.issue.worker;
 
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import com.neversolvetwice.issue.ai.model.IssueAnalysisInput;
 import com.neversolvetwice.issue.ai.port.ChatModelPort;
 import com.neversolvetwice.issue.service.ClaimedIssueAnalysis;
@@ -70,7 +71,8 @@ class IssueAnalysisWorkerTest {
                 executionService,
                 chatModelPort,
                 taskExecutor,
-                properties);
+                properties,
+                new SimpleMeterRegistry());
 
         when(chatModelPort.providerName()).thenReturn("groq");
         when(chatModelPort.modelName()).thenReturn("test-model");

@@ -13,6 +13,7 @@ import com.neversolvetwice.knowledge.dto.KnowledgeInvestigationSearchResult;
 import com.neversolvetwice.knowledge.model.KnowledgeSearchMode;
 import com.neversolvetwice.knowledge.service.KnowledgeRetrievalService;
 
+import io.micrometer.core.instrument.MeterRegistry;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -42,6 +43,7 @@ public class IssueAnalysisExecutionService {
     private final KnowledgeRetrievalService knowledgeRetrievalService;
     private final InvestigationEvidenceFactory evidenceFactory;
     private final ObjectMapper objectMapper;
+    private final MeterRegistry meterRegistry;
 
     public IssueAnalysisExecutionService(
             IssueAnalysisLifecycleService lifecycleService,
@@ -49,7 +51,8 @@ public class IssueAnalysisExecutionService {
             ChatModelPort chatModelPort,
             KnowledgeRetrievalService knowledgeRetrievalService,
             InvestigationEvidenceFactory evidenceFactory,
-            ObjectMapper objectMapper) {
+            ObjectMapper objectMapper,
+            MeterRegistry meterRegistry) {
 
         this.lifecycleService = lifecycleService;
         this.heartbeatService = heartbeatService;
@@ -57,6 +60,7 @@ public class IssueAnalysisExecutionService {
         this.knowledgeRetrievalService = knowledgeRetrievalService;
         this.evidenceFactory = evidenceFactory;
         this.objectMapper = objectMapper;
+        this.meterRegistry = meterRegistry;
     }
 
     /**
@@ -106,7 +110,7 @@ public class IssueAnalysisExecutionService {
                     analysisId,
                     exception);
 
-            failAnalysis(analysisId, claimToken, startedAtNanos);
+            failAnalysis(analysisId, claimToken, startedAtNanos, "none");
 
             return;
         }
@@ -114,6 +118,7 @@ public class IssueAnalysisExecutionService {
         try {
 
             String serializedResult;
+            String retrievalModeTag = "none";
 
             try {
 
@@ -134,6 +139,7 @@ public class IssueAnalysisExecutionService {
                         .toList();
 
                 KnowledgeRetrievalMode retrievalMode = mapRetrievalMode(searchResult.mode());
+                retrievalModeTag = retrievalMode.name().toLowerCase(java.util.Locale.ROOT);
 
                 IssueAnalysisResult analysisResult = Objects.requireNonNull(
                         chatModelPort.analyze(input, evidence),
@@ -154,7 +160,7 @@ public class IssueAnalysisExecutionService {
                         elapsedMillis(startedAtNanos),
                         exception);
 
-                failAnalysis(analysisId, claimToken, startedAtNanos);
+                failAnalysis(analysisId, claimToken, startedAtNanos, retrievalModeTag);
 
                 return;
             }
@@ -163,6 +169,8 @@ public class IssueAnalysisExecutionService {
                     analysisId,
                     claimToken,
                     serializedResult);
+
+            recordAnalysisOutcome("completed", retrievalModeTag, startedAtNanos);
 
             log.info(
                     "AI investigation completed successfully. analysisId={}, durationMs={}",
@@ -217,7 +225,8 @@ public class IssueAnalysisExecutionService {
     private void failAnalysis(
             UUID analysisId,
             UUID claimToken,
-            long startedAtNanos) {
+            long startedAtNanos,
+            String retrievalModeTag) {
 
         lifecycleService.fail(
                 analysisId,
@@ -225,10 +234,27 @@ public class IssueAnalysisExecutionService {
                 FAILURE_CODE,
                 FAILURE_MESSAGE);
 
+        recordAnalysisOutcome("failed", retrievalModeTag, startedAtNanos);
+
         log.warn(
                 "AI analysis marked as failed. analysisId={}, durationMs={}",
                 analysisId,
                 elapsedMillis(startedAtNanos));
+    }
+
+    private void recordAnalysisOutcome(
+            String outcome,
+            String retrievalMode,
+            long startedAtNanos) {
+
+        long elapsedNanos = Math.max(0L, System.nanoTime() - startedAtNanos);
+        meterRegistry.timer("nst.ai.analysis.duration", "outcome", outcome)
+                .record(elapsedNanos, java.util.concurrent.TimeUnit.NANOSECONDS);
+        meterRegistry.counter(
+                "nst.ai.analysis.outcomes",
+                "outcome", outcome,
+                "retrieval_mode", retrievalMode)
+                .increment();
     }
 
     private long elapsedMillis(long startedAtNanos) {

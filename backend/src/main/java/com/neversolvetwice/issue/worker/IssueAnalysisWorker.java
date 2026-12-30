@@ -7,6 +7,7 @@ import com.neversolvetwice.issue.service.IssueAnalysisExecutionService;
 import com.neversolvetwice.issue.service.IssueAnalysisLifecycleService;
 import com.neversolvetwice.issue.worker.config.AiWorkerProperties;
 
+import io.micrometer.core.instrument.MeterRegistry;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
@@ -38,18 +39,21 @@ public class IssueAnalysisWorker {
     private final ChatModelPort chatModelPort;
     private final TaskExecutor taskExecutor;
     private final Semaphore executionSlots;
+    private final MeterRegistry meterRegistry;
 
     public IssueAnalysisWorker(
             IssueAnalysisLifecycleService lifecycleService,
             IssueAnalysisExecutionService executionService,
             ChatModelPort chatModelPort,
             @Qualifier("issueAnalysisTaskExecutor") TaskExecutor taskExecutor,
-            AiWorkerProperties properties) {
+            AiWorkerProperties properties,
+            MeterRegistry meterRegistry) {
 
         this.lifecycleService = lifecycleService;
         this.executionService = executionService;
         this.chatModelPort = chatModelPort;
         this.taskExecutor = taskExecutor;
+        this.meterRegistry = meterRegistry;
 
         this.executionSlots = new Semaphore(properties.getConcurrency());
     }
@@ -80,6 +84,7 @@ public class IssueAnalysisWorker {
         } catch (RuntimeException exception) {
 
             executionSlots.release();
+            meterRegistry.counter("nst.ai.worker.claim.failures").increment();
 
             log.error(
                     "Failed to claim the next queued analysis.",
@@ -125,6 +130,8 @@ public class IssueAnalysisWorker {
                     claimed.analysisId());
 
         } catch (TaskRejectedException exception) {
+
+            meterRegistry.counter("nst.ai.worker.rejected").increment();
 
             try {
 

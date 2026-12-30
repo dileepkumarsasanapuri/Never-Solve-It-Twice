@@ -5,6 +5,7 @@ import java.util.Optional;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.ScheduledFuture;
 
+import io.micrometer.core.instrument.MeterRegistry;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
@@ -44,6 +45,7 @@ public class KnowledgeIndexingWorker {
     private final TaskExecutor taskExecutor;
     private final KnowledgeWorkerProperties properties;
     private final Semaphore concurrencySlots;
+    private final MeterRegistry meterRegistry;
 
     public KnowledgeIndexingWorker(
             OutboxEventClaimService claimService,
@@ -53,7 +55,8 @@ public class KnowledgeIndexingWorker {
             OutboxEventHeartbeatService heartbeatService,
             EmbeddingPort embeddingPort,
             @Qualifier("knowledgeTaskExecutor") TaskExecutor taskExecutor,
-            KnowledgeWorkerProperties properties) {
+            KnowledgeWorkerProperties properties,
+            MeterRegistry meterRegistry) {
 
         this.claimService = claimService;
         this.preparationService = preparationService;
@@ -63,6 +66,7 @@ public class KnowledgeIndexingWorker {
         this.embeddingPort = embeddingPort;
         this.taskExecutor = taskExecutor;
         this.properties = properties;
+        this.meterRegistry = meterRegistry;
         this.concurrencySlots = new Semaphore(properties.getConcurrency());
     }
 
@@ -86,6 +90,7 @@ public class KnowledgeIndexingWorker {
         } catch (RuntimeException exception) {
 
             concurrencySlots.release();
+            meterRegistry.counter("nst.knowledge.indexing.claim.failures").increment();
 
             log.error(
                     "Failed to claim a knowledge indexing event.",
@@ -106,6 +111,8 @@ public class KnowledgeIndexingWorker {
                     () -> processClaimedEvent(claimedEvent));
 
         } catch (TaskRejectedException exception) {
+
+            meterRegistry.counter("nst.knowledge.indexing.rejected").increment();
 
             log.error(
                     "Knowledge indexing task was rejected. eventId={}",
@@ -136,6 +143,7 @@ public class KnowledgeIndexingWorker {
     private void processClaimedEvent(
             ClaimedOutboxEvent claimedEvent) {
 
+        long startedAtNanos = System.nanoTime();
         ScheduledFuture<?> heartbeat = null;
         MDC.put(CorrelationIdFilter.MDC_KEY, "index-" + claimedEvent.eventId());
 
@@ -146,6 +154,7 @@ public class KnowledgeIndexingWorker {
             Optional<KnowledgeIndexingTask> taskOptional = preparationService.prepare(claimedEvent);
 
             if (taskOptional.isEmpty()) {
+                recordIndexingOutcome("skipped", startedAtNanos);
                 log.debug(
                         "Skipping obsolete knowledge indexing event. eventId={}",
                         claimedEvent.eventId());
@@ -171,12 +180,14 @@ public class KnowledgeIndexingWorker {
                     embedding);
 
             if (indexed) {
+                recordIndexingOutcome("indexed", startedAtNanos);
                 log.info(
                         "Knowledge learning indexed successfully. "
                                 + "learningId={}, revision={}",
                         task.learningId(),
                         task.revision());
             } else {
+                recordIndexingOutcome("skipped", startedAtNanos);
                 log.debug(
                         "Knowledge indexing completed without writing "
                                 + "an obsolete revision. learningId={}, revision={}",
@@ -185,6 +196,8 @@ public class KnowledgeIndexingWorker {
             }
 
         } catch (RuntimeException exception) {
+
+            recordIndexingOutcome("failed", startedAtNanos);
 
             log.error(
                     "Knowledge indexing failed. eventId={}",
@@ -206,6 +219,14 @@ public class KnowledgeIndexingWorker {
         }
     }
 
+    private void recordIndexingOutcome(String outcome, long startedAtNanos) {
+        long elapsedNanos = Math.max(0L, System.nanoTime() - startedAtNanos);
+        meterRegistry.timer("nst.knowledge.indexing.duration", "outcome", outcome)
+                .record(elapsedNanos, java.util.concurrent.TimeUnit.NANOSECONDS);
+        meterRegistry.counter("nst.knowledge.indexing.outcomes", "outcome", outcome)
+                .increment();
+    }
+
     private void handleFailureSafely(
             ClaimedOutboxEvent claimedEvent,
             String errorCategory) {
@@ -216,6 +237,8 @@ public class KnowledgeIndexingWorker {
                     errorCategory);
 
         } catch (RuntimeException exception) {
+
+            meterRegistry.counter("nst.knowledge.indexing.failure_persist_errors").increment();
 
             log.error(
                     "Could not persist knowledge indexing failure. "

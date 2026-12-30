@@ -16,6 +16,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.core.task.TaskExecutor;
 
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import com.neversolvetwice.knowledge.config.KnowledgeWorkerProperties;
 import com.neversolvetwice.knowledge.entity.ClaimedOutboxEvent;
 import com.neversolvetwice.knowledge.entity.KnowledgeIndexingTask;
@@ -85,7 +86,8 @@ class KnowledgeIndexingWorkerTest {
                 heartbeatService,
                 embeddingPort,
                 directExecutor,
-                properties);
+                properties,
+                new SimpleMeterRegistry());
 
         claimedEvent = new ClaimedOutboxEvent(
                 eventId,
