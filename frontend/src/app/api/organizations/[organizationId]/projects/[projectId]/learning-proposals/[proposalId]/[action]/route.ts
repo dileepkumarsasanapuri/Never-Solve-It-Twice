@@ -26,6 +26,7 @@ const allowedActions = [
   "revoke",
   "retry-indexing",
   "reindex",
+  "supersede",
 ] as const;
 
 type ReviewAction = "approve" | "request-changes" | "reject" | "revoke";
@@ -135,6 +136,86 @@ export async function POST(request: Request, context: RouteContext) {
         error,
         "LEARNING_PROPOSAL_RETRY_ERROR",
         "Unable to retry indexing for this learning.",
+      );
+    }
+  }
+
+  if (action === "supersede") {
+    const ifMatch = request.headers.get("If-Match");
+
+    if (!isValidIfMatchVersion(ifMatch)) {
+      return apiErrorResponse(
+        428,
+        "PRECONDITION_REQUIRED",
+        "A valid proposal version is required.",
+      );
+    }
+
+    let body: unknown;
+
+    try {
+      body = await request.json();
+    } catch {
+      return apiErrorResponse(
+        400,
+        "INVALID_REQUEST_BODY",
+        "A valid JSON request body is required.",
+      );
+    }
+
+    if (
+      !isRecord(body) ||
+      typeof body.replacementLearningId !== "string" ||
+      !isValidUuid(body.replacementLearningId) ||
+      typeof body.comments !== "string"
+    ) {
+      return apiErrorResponse(
+        400,
+        "INVALID_SUPERSESSION",
+        "Provide a valid replacement learning ID and comments.",
+      );
+    }
+
+    const comments = body.comments.trim();
+
+    if (!comments || comments.length > 5000) {
+      return apiErrorResponse(
+        400,
+        "INVALID_SUPERSESSION",
+        "Supersession comments are required and must be 5000 characters or fewer.",
+      );
+    }
+
+    if (body.replacementLearningId.toLowerCase() === proposalId.toLowerCase()) {
+      return apiErrorResponse(
+        400,
+        "INVALID_SUPERSESSION",
+        "A learning cannot supersede itself.",
+      );
+    }
+
+    try {
+      const result = await backendRequest<unknown>(backendUrl, {
+        method: "POST",
+        accessToken,
+        headers: {
+          "If-Match": ifMatch,
+        },
+        body: {
+          replacementLearningId: body.replacementLearningId,
+          comments,
+        },
+      });
+
+      return NextResponse.json(result, {
+        status: 200,
+        headers: { "Cache-Control": "no-store" },
+      });
+    } catch (error) {
+      return backendErrorResponse(
+        error,
+        "LEARNING_PROPOSAL_SUPERSEDE_ERROR",
+        "Unable to supersede this learning.",
       );
     }
   }

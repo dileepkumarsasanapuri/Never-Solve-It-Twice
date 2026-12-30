@@ -3072,4 +3072,551 @@ class LearningProposalControllerIntegrationTest {
                 assertThat(outboxCount).isZero();
         }
 
+        @Test
+        void shouldSupersedeApprovedLearningAndExcludeItFromRetrieval() {
+                Map<String, String> oldFixture = createDraftProposalFixture();
+                Map<String, String> newFixture = createDraftProposalFixture(
+                                oldFixture.get("organizationId"),
+                                oldFixture.get("projectId"),
+                                oldFixture.get("ownerToken"),
+                                oldFixture.get("reviewerToken"),
+                                oldFixture.get("reviewerId"));
+
+                approveAndIndexForRetrievalTest(oldFixture, "a".repeat(64));
+                approveAndIndexForRetrievalTest(newFixture, "b".repeat(64));
+
+                UUID organizationId = UUID.fromString(oldFixture.get("organizationId"));
+                UUID projectId = UUID.fromString(oldFixture.get("projectId"));
+                UUID oldId = UUID.fromString(oldFixture.get("proposalId"));
+                UUID newId = UUID.fromString(newFixture.get("proposalId"));
+
+                Map<String, Object> oldBefore = jdbcTemplate.queryForMap(
+                                """
+                                                SELECT approved_by, approved_revision, approved_at,
+                                                       indexing_status, revision, version
+                                                FROM learning_proposals
+                                                WHERE id = ?
+                                                """,
+                                oldId);
+
+                long oldVersion = ((Number) oldBefore.get("version")).longValue();
+
+                ResponseEntity<Map> supersedeResponse = restTemplate.exchange(
+                                proposalDetailUrl(oldFixture) + "/supersede",
+                                HttpMethod.POST,
+                                new HttpEntity<>(
+                                                Map.of(
+                                                                "replacementLearningId", newId.toString(),
+                                                                "comments", "  Replaced with updated guidance.  "),
+                                                createIfMatchHeaders(oldFixture.get("reviewerToken"), oldVersion)),
+                                Map.class);
+
+                assertThat(supersedeResponse.getStatusCode()).isEqualTo(HttpStatus.OK);
+                assertThat(supersedeResponse.getHeaders().getETag())
+                                .isEqualTo("\"" + (oldVersion + 1) + "\"");
+                assertThat(supersedeResponse.getBody()).isNotNull();
+                assertThat(supersedeResponse.getBody().get("lifecycleStatus")).isEqualTo("SUPERSEDED");
+                assertThat(supersedeResponse.getBody().get("supersededByLearningId"))
+                                .isEqualTo(newId.toString());
+                assertThat(supersedeResponse.getBody().get("supersedesLearningId")).isNull();
+
+                ResponseEntity<Map> replacementDetail = restTemplate.exchange(
+                                proposalDetailUrl(newFixture),
+                                HttpMethod.GET,
+                                new HttpEntity<>(createAuthHeaders(oldFixture.get("reviewerToken"))),
+                                Map.class);
+
+                assertThat(replacementDetail.getStatusCode()).isEqualTo(HttpStatus.OK);
+                assertThat(replacementDetail.getBody()).isNotNull();
+                assertThat(replacementDetail.getBody().get("lifecycleStatus")).isEqualTo("APPROVED");
+                assertThat(replacementDetail.getBody().get("supersedesLearningId"))
+                                .isEqualTo(oldId.toString());
+                assertThat(replacementDetail.getBody().get("supersededByLearningId")).isNull();
+
+                // Audit metadata and indexing state on the superseded learning remain preserved.
+                Map<String, Object> oldAfter = jdbcTemplate.queryForMap(
+                                """
+                                                SELECT approved_by, approved_revision, approved_at,
+                                                       indexing_status, revision
+                                                FROM learning_proposals
+                                                WHERE id = ?
+                                                """,
+                                oldId);
+
+                assertThat(oldAfter.get("approved_by")).isEqualTo(oldBefore.get("approved_by"));
+                assertThat(oldAfter.get("approved_revision")).isEqualTo(oldBefore.get("approved_revision"));
+                assertThat(oldAfter.get("approved_at")).isEqualTo(oldBefore.get("approved_at"));
+                assertThat(oldAfter.get("indexing_status")).isEqualTo("INDEXED");
+                assertThat(oldAfter.get("revision")).isEqualTo(oldBefore.get("revision"));
+
+                Map<String, Object> supersedeReview = jdbcTemplate.queryForMap(
+                                """
+                                                SELECT action, comments, proposal_revision
+                                                FROM learning_reviews
+                                                WHERE learning_id = ? AND action = 'SUPERSEDED'
+                                                """,
+                                oldId);
+
+                assertThat(supersedeReview.get("comments"))
+                                .isEqualTo("Replaced with updated guidance.");
+                assertThat(supersedeReview.get("proposal_revision"))
+                                .isEqualTo(oldBefore.get("revision"));
+
+                // Retrieval excludes superseded guidance immediately across all paths.
+                Page<KnowledgeSearchResult> browsed = knowledgeRetrievalRepository.browse(
+                                organizationId, projectId, null, null, PageRequest.of(0, 10));
+                assertThat(browsed.getContent())
+                                .extracting(KnowledgeSearchResult::id)
+                                .containsExactly(newId);
+
+                Page<KnowledgeSearchResult> lexical = knowledgeRetrievalRepository.lexicalSearch(
+                                organizationId, projectId, null, null, "premium calculation", PageRequest.of(0, 10));
+                assertThat(lexical.getContent())
+                                .extracting(KnowledgeSearchResult::id)
+                                .containsExactly(newId);
+
+                Page<KnowledgeSearchResult> hybrid = knowledgeRetrievalRepository.search(
+                                organizationId,
+                                projectId,
+                                null,
+                                null,
+                                "test:test-embedding-v1",
+                                3,
+                                "premium calculation",
+                                new float[] { 0.1f, 0.2f, 0.3f },
+                                PageRequest.of(0, 10));
+                assertThat(hybrid.getContent())
+                                .extracting(KnowledgeSearchResult::id)
+                                .containsExactly(newId);
+
+                assertThat(knowledgeRetrievalRepository.findById(organizationId, projectId, oldId))
+                                .isEmpty();
+                assertThat(knowledgeRetrievalRepository.findById(organizationId, projectId, newId))
+                                .isPresent();
+        }
+
+        @Test
+        void shouldAllowLinearSupersessionChainAndRejectCycle() {
+                Map<String, String> fixtureA = createDraftProposalFixture();
+                Map<String, String> fixtureB = createDraftProposalFixture(
+                                fixtureA.get("organizationId"),
+                                fixtureA.get("projectId"),
+                                fixtureA.get("ownerToken"),
+                                fixtureA.get("reviewerToken"),
+                                fixtureA.get("reviewerId"));
+                Map<String, String> fixtureC = createDraftProposalFixture(
+                                fixtureA.get("organizationId"),
+                                fixtureA.get("projectId"),
+                                fixtureA.get("ownerToken"),
+                                fixtureA.get("reviewerToken"),
+                                fixtureA.get("reviewerId"));
+
+                approveAndIndexForRetrievalTest(fixtureA, "1".repeat(64));
+                approveAndIndexForRetrievalTest(fixtureB, "2".repeat(64));
+                approveAndIndexForRetrievalTest(fixtureC, "3".repeat(64));
+
+                UUID orgId = UUID.fromString(fixtureA.get("organizationId"));
+                UUID projectId = UUID.fromString(fixtureA.get("projectId"));
+                UUID idA = UUID.fromString(fixtureA.get("proposalId"));
+                UUID idB = UUID.fromString(fixtureB.get("proposalId"));
+                UUID idC = UUID.fromString(fixtureC.get("proposalId"));
+
+                // Self-supersession rejected.
+                ResponseEntity<Map> selfSupersede = restTemplate.exchange(
+                                proposalDetailUrl(fixtureA) + "/supersede",
+                                HttpMethod.POST,
+                                new HttpEntity<>(
+                                                Map.of(
+                                                                "replacementLearningId", idA.toString(),
+                                                                "comments", "Self supersede attempt."),
+                                                createIfMatchHeaders(fixtureA.get("reviewerToken"), 2L)),
+                                Map.class);
+                assertThat(selfSupersede.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+
+                // A -> B succeeds.
+                ResponseEntity<Map> aToB = restTemplate.exchange(
+                                proposalDetailUrl(fixtureA) + "/supersede",
+                                HttpMethod.POST,
+                                new HttpEntity<>(
+                                                Map.of(
+                                                                "replacementLearningId", idB.toString(),
+                                                                "comments", "Superseded A with B."),
+                                                createIfMatchHeaders(fixtureA.get("reviewerToken"), 2L)),
+                                Map.class);
+                assertThat(aToB.getStatusCode()).isEqualTo(HttpStatus.OK);
+
+                // B -> A (cycle) rejected.
+                Long versionBAfter = jdbcTemplate.queryForObject(
+                                "SELECT version FROM learning_proposals WHERE id = ?", Long.class, idB);
+                ResponseEntity<Map> bToA = restTemplate.exchange(
+                                proposalDetailUrl(fixtureB) + "/supersede",
+                                HttpMethod.POST,
+                                new HttpEntity<>(
+                                                Map.of(
+                                                                "replacementLearningId", idA.toString(),
+                                                                "comments", "Cycle attempt."),
+                                                createIfMatchHeaders(fixtureA.get("reviewerToken"), versionBAfter)),
+                                Map.class);
+                assertThat(bToA.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+
+                // B -> C succeeds (linear chain A -> B -> C).
+                ResponseEntity<Map> bToC = restTemplate.exchange(
+                                proposalDetailUrl(fixtureB) + "/supersede",
+                                HttpMethod.POST,
+                                new HttpEntity<>(
+                                                Map.of(
+                                                                "replacementLearningId", idC.toString(),
+                                                                "comments", "Superseded B with C."),
+                                                createIfMatchHeaders(fixtureA.get("reviewerToken"), versionBAfter)),
+                                Map.class);
+                assertThat(bToC.getStatusCode()).isEqualTo(HttpStatus.OK);
+
+                assertThat(jdbcTemplate.queryForObject(
+                                "SELECT superseded_by_learning_id FROM learning_proposals WHERE id = ?",
+                                UUID.class, idA)).isEqualTo(idB);
+                assertThat(jdbcTemplate.queryForObject(
+                                "SELECT supersedes_learning_id FROM learning_proposals WHERE id = ?",
+                                UUID.class, idB)).isEqualTo(idA);
+                assertThat(jdbcTemplate.queryForObject(
+                                "SELECT superseded_by_learning_id FROM learning_proposals WHERE id = ?",
+                                UUID.class, idB)).isEqualTo(idC);
+                assertThat(jdbcTemplate.queryForObject(
+                                "SELECT supersedes_learning_id FROM learning_proposals WHERE id = ?",
+                                UUID.class, idC)).isEqualTo(idB);
+
+                Page<KnowledgeSearchResult> browsed = knowledgeRetrievalRepository.browse(
+                                orgId, projectId, null, null, PageRequest.of(0, 10));
+                assertThat(browsed.getContent())
+                                .extracting(KnowledgeSearchResult::id)
+                                .containsExactly(idC);
+        }
+
+        @Test
+        void shouldRejectInvalidReplacementStatesAndCrossProjectOrUnauthorizedSupersede() {
+                Map<String, String> oldFixture = createDraftProposalFixture();
+                String orgId = oldFixture.get("organizationId");
+                String projectId = oldFixture.get("projectId");
+                String ownerToken = oldFixture.get("ownerToken");
+                String reviewerToken = oldFixture.get("reviewerToken");
+                String reviewerId = oldFixture.get("reviewerId");
+
+                approveAndIndexForRetrievalTest(oldFixture, "a".repeat(64));
+                UUID oldId = UUID.fromString(oldFixture.get("proposalId"));
+
+                // Non-indexed approved replacement -> 409.
+                Map<String, String> pendingReplacement = createDraftProposalFixture(
+                                orgId, projectId, ownerToken, reviewerToken, reviewerId);
+                submitDraftForReview(pendingReplacement);
+                ResponseEntity<Map> approvePending = restTemplate.exchange(
+                                proposalDetailUrl(pendingReplacement) + "/approve",
+                                HttpMethod.POST,
+                                new HttpEntity<>(
+                                                Map.of("comments", "Approved without indexing."),
+                                                createIfMatchHeaders(reviewerToken, 1L)),
+                                Map.class);
+                assertThat(approvePending.getStatusCode()).isEqualTo(HttpStatus.ACCEPTED);
+
+                ResponseEntity<Map> pendingResponse = restTemplate.exchange(
+                                proposalDetailUrl(oldFixture) + "/supersede",
+                                HttpMethod.POST,
+                                new HttpEntity<>(
+                                                Map.of(
+                                                                "replacementLearningId", pendingReplacement.get("proposalId"),
+                                                                "comments", "Replacement is not indexed yet."),
+                                                createIfMatchHeaders(reviewerToken, 2L)),
+                                Map.class);
+                assertThat(pendingResponse.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+
+                // Marked INDEXED but missing embedding row -> 409.
+                jdbcTemplate.update(
+                                "UPDATE learning_proposals SET indexing_status = 'INDEXED' WHERE id = ?",
+                                UUID.fromString(pendingReplacement.get("proposalId")));
+                ResponseEntity<Map> missingEmbeddingResponse = restTemplate.exchange(
+                                proposalDetailUrl(oldFixture) + "/supersede",
+                                HttpMethod.POST,
+                                new HttpEntity<>(
+                                                Map.of(
+                                                                "replacementLearningId", pendingReplacement.get("proposalId"),
+                                                                "comments", "Missing embedding row."),
+                                                createIfMatchHeaders(reviewerToken, 2L)),
+                                Map.class);
+                assertThat(missingEmbeddingResponse.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+
+                // Embedding exists but revision does not match approved_revision -> 409.
+                Map<String, String> staleEmbeddingReplacement = createDraftProposalFixture(
+                                orgId, projectId, ownerToken, reviewerToken, reviewerId);
+                approveAndIndexForRetrievalTest(staleEmbeddingReplacement, "e".repeat(64));
+                jdbcTemplate.update(
+                                "UPDATE knowledge_embeddings SET revision = 2 WHERE learning_id = ?",
+                                UUID.fromString(staleEmbeddingReplacement.get("proposalId")));
+
+                ResponseEntity<Map> staleEmbeddingResponse = restTemplate.exchange(
+                                proposalDetailUrl(oldFixture) + "/supersede",
+                                HttpMethod.POST,
+                                new HttpEntity<>(
+                                                Map.of(
+                                                                "replacementLearningId", staleEmbeddingReplacement.get("proposalId"),
+                                                                "comments", "Stale embedding revision."),
+                                                createIfMatchHeaders(reviewerToken, 2L)),
+                                Map.class);
+                assertThat(staleEmbeddingResponse.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+
+                // Cross-project replacement -> 404.
+                Map<String, String> otherProjectFixture = createDraftProposalFixture();
+                approveAndIndexForRetrievalTest(otherProjectFixture, "f".repeat(64));
+                ResponseEntity<Map> crossProjectResponse = restTemplate.exchange(
+                                proposalDetailUrl(oldFixture) + "/supersede",
+                                HttpMethod.POST,
+                                new HttpEntity<>(
+                                                Map.of(
+                                                                "replacementLearningId", otherProjectFixture.get("proposalId"),
+                                                                "comments", "Cross-project replacement."),
+                                                createIfMatchHeaders(reviewerToken, 2L)),
+                                Map.class);
+                assertThat(crossProjectResponse.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
+
+                // PROJECT_VIEWER without canReview -> 403.
+                Map<String, String> viewer = registerAndLogin();
+                addOrganizationMembership(orgId, viewer);
+                addProjectMembership(projectId, viewer, "PROJECT_VIEWER", false);
+                ResponseEntity<Map> viewerResponse = restTemplate.exchange(
+                                proposalDetailUrl(oldFixture) + "/supersede",
+                                HttpMethod.POST,
+                                new HttpEntity<>(
+                                                Map.of(
+                                                                "replacementLearningId", staleEmbeddingReplacement.get("proposalId"),
+                                                                "comments", "Viewer attempt."),
+                                                createIfMatchHeaders(viewer.get("accessToken"), 2L)),
+                                Map.class);
+                assertThat(viewerResponse.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+
+                // Stale If-Match version -> 412.
+                ResponseEntity<Map> staleVersionResponse = restTemplate.exchange(
+                                proposalDetailUrl(oldFixture) + "/supersede",
+                                HttpMethod.POST,
+                                new HttpEntity<>(
+                                                Map.of(
+                                                                "replacementLearningId", staleEmbeddingReplacement.get("proposalId"),
+                                                                "comments", "Stale version attempt."),
+                                                createIfMatchHeaders(reviewerToken, 99L)),
+                                Map.class);
+                assertThat(staleVersionResponse.getStatusCode()).isEqualTo(HttpStatus.PRECONDITION_FAILED);
+
+                // Original learning remains untouched with zero SUPERSEDED reviews.
+                assertThat(jdbcTemplate.queryForObject(
+                                "SELECT lifecycle_status FROM learning_proposals WHERE id = ?",
+                                String.class, oldId)).isEqualTo("APPROVED");
+                assertThat(jdbcTemplate.queryForObject(
+                                "SELECT superseded_by_learning_id FROM learning_proposals WHERE id = ?",
+                                UUID.class, oldId)).isNull();
+                assertThat(jdbcTemplate.queryForObject(
+                                "SELECT COUNT(*) FROM learning_reviews WHERE learning_id = ? AND action = 'SUPERSEDED'",
+                                Integer.class, oldId)).isZero();
+        }
+
+        @Test
+        void shouldSerializeConcurrentSupersedeRequestsWithoutPartialState() throws Exception {
+                Map<String, String> oldFixture = createDraftProposalFixture();
+                Map<String, String> replB = createDraftProposalFixture(
+                                oldFixture.get("organizationId"),
+                                oldFixture.get("projectId"),
+                                oldFixture.get("ownerToken"),
+                                oldFixture.get("reviewerToken"),
+                                oldFixture.get("reviewerId"));
+                Map<String, String> replC = createDraftProposalFixture(
+                                oldFixture.get("organizationId"),
+                                oldFixture.get("projectId"),
+                                oldFixture.get("ownerToken"),
+                                oldFixture.get("reviewerToken"),
+                                oldFixture.get("reviewerId"));
+
+                approveAndIndexForRetrievalTest(oldFixture, "a".repeat(64));
+                approveAndIndexForRetrievalTest(replB, "b".repeat(64));
+                approveAndIndexForRetrievalTest(replC, "c".repeat(64));
+
+                UUID oldId = UUID.fromString(oldFixture.get("proposalId"));
+                UUID idB = UUID.fromString(replB.get("proposalId"));
+                UUID idC = UUID.fromString(replC.get("proposalId"));
+                long oldVersion = jdbcTemplate.queryForObject(
+                                "SELECT version FROM learning_proposals WHERE id = ?", Long.class, oldId);
+
+                ExecutorService executor = Executors.newFixedThreadPool(2);
+                CountDownLatch ready = new CountDownLatch(2);
+                CountDownLatch start = new CountDownLatch(1);
+
+                try {
+                        Future<HttpStatus> callB = executor.submit(() -> {
+                                ready.countDown();
+                                if (!start.await(10, TimeUnit.SECONDS)) {
+                                        throw new IllegalStateException("Timed out waiting to start.");
+                                }
+                                ResponseEntity<Map> res = restTemplate.exchange(
+                                                proposalDetailUrl(oldFixture) + "/supersede",
+                                                HttpMethod.POST,
+                                                new HttpEntity<>(
+                                                                Map.of(
+                                                                                "replacementLearningId", idB.toString(),
+                                                                                "comments", "Concurrent supersede with B."),
+                                                                createIfMatchHeaders(oldFixture.get("reviewerToken"), oldVersion)),
+                                                Map.class);
+                                return HttpStatus.valueOf(res.getStatusCode().value());
+                        });
+
+                        Future<HttpStatus> callC = executor.submit(() -> {
+                                ready.countDown();
+                                if (!start.await(10, TimeUnit.SECONDS)) {
+                                        throw new IllegalStateException("Timed out waiting to start.");
+                                }
+                                ResponseEntity<Map> res = restTemplate.exchange(
+                                                proposalDetailUrl(oldFixture) + "/supersede",
+                                                HttpMethod.POST,
+                                                new HttpEntity<>(
+                                                                Map.of(
+                                                                                "replacementLearningId", idC.toString(),
+                                                                                "comments", "Concurrent supersede with C."),
+                                                                createIfMatchHeaders(oldFixture.get("reviewerToken"), oldVersion)),
+                                                Map.class);
+                                return HttpStatus.valueOf(res.getStatusCode().value());
+                        });
+
+                        assertThat(ready.await(10, TimeUnit.SECONDS)).isTrue();
+                        start.countDown();
+
+                        HttpStatus statusB = callB.get(15, TimeUnit.SECONDS);
+                        HttpStatus statusC = callC.get(15, TimeUnit.SECONDS);
+
+                        List<HttpStatus> statuses = List.of(statusB, statusC);
+                        assertThat(statuses.stream().filter(s -> s == HttpStatus.OK).count()).isEqualTo(1);
+                        assertThat(statuses.stream()
+                                        .filter(s -> s == HttpStatus.CONFLICT || s == HttpStatus.PRECONDITION_FAILED)
+                                        .count()).isEqualTo(1);
+
+                        UUID winnerId = statusB == HttpStatus.OK ? idB : idC;
+                        UUID loserId = statusB == HttpStatus.OK ? idC : idB;
+
+                        assertThat(jdbcTemplate.queryForObject(
+                                        "SELECT lifecycle_status FROM learning_proposals WHERE id = ?",
+                                        String.class, oldId)).isEqualTo("SUPERSEDED");
+                        assertThat(jdbcTemplate.queryForObject(
+                                        "SELECT superseded_by_learning_id FROM learning_proposals WHERE id = ?",
+                                        UUID.class, oldId)).isEqualTo(winnerId);
+                        assertThat(jdbcTemplate.queryForObject(
+                                        "SELECT supersedes_learning_id FROM learning_proposals WHERE id = ?",
+                                        UUID.class, winnerId)).isEqualTo(oldId);
+                        assertThat(jdbcTemplate.queryForObject(
+                                        "SELECT supersedes_learning_id FROM learning_proposals WHERE id = ?",
+                                        UUID.class, loserId)).isNull();
+                        assertThat(jdbcTemplate.queryForObject(
+                                        "SELECT COUNT(*) FROM learning_reviews WHERE learning_id = ? AND action = 'SUPERSEDED'",
+                                        Integer.class, oldId)).isEqualTo(1);
+                } finally {
+                        executor.shutdownNow();
+                }
+        }
+
+        @Test
+        void shouldSerializeConcurrentSupersedeAndRevokeRequests() throws Exception {
+                Map<String, String> oldFixture = createDraftProposalFixture();
+                Map<String, String> replFixture = createDraftProposalFixture(
+                                oldFixture.get("organizationId"),
+                                oldFixture.get("projectId"),
+                                oldFixture.get("ownerToken"),
+                                oldFixture.get("reviewerToken"),
+                                oldFixture.get("reviewerId"));
+
+                approveAndIndexForRetrievalTest(oldFixture, "a".repeat(64));
+                approveAndIndexForRetrievalTest(replFixture, "b".repeat(64));
+
+                UUID oldId = UUID.fromString(oldFixture.get("proposalId"));
+                UUID replId = UUID.fromString(replFixture.get("proposalId"));
+                long oldVersion = jdbcTemplate.queryForObject(
+                                "SELECT version FROM learning_proposals WHERE id = ?", Long.class, oldId);
+
+                ExecutorService executor = Executors.newFixedThreadPool(2);
+                CountDownLatch ready = new CountDownLatch(2);
+                CountDownLatch start = new CountDownLatch(1);
+
+                try {
+                        Future<HttpStatus> supersedeCall = executor.submit(() -> {
+                                ready.countDown();
+                                if (!start.await(10, TimeUnit.SECONDS)) {
+                                        throw new IllegalStateException("Timed out waiting to start.");
+                                }
+                                ResponseEntity<Map> res = restTemplate.exchange(
+                                                proposalDetailUrl(oldFixture) + "/supersede",
+                                                HttpMethod.POST,
+                                                new HttpEntity<>(
+                                                                Map.of(
+                                                                                "replacementLearningId", replId.toString(),
+                                                                                "comments", "Concurrent supersede."),
+                                                                createIfMatchHeaders(oldFixture.get("reviewerToken"), oldVersion)),
+                                                Map.class);
+                                return HttpStatus.valueOf(res.getStatusCode().value());
+                        });
+
+                        Future<HttpStatus> revokeCall = executor.submit(() -> {
+                                ready.countDown();
+                                if (!start.await(10, TimeUnit.SECONDS)) {
+                                        throw new IllegalStateException("Timed out waiting to start.");
+                                }
+                                ResponseEntity<Map> res = restTemplate.exchange(
+                                                proposalDetailUrl(oldFixture) + "/revoke",
+                                                HttpMethod.POST,
+                                                new HttpEntity<>(
+                                                                Map.of("comments", "Concurrent revoke."),
+                                                                createIfMatchHeaders(oldFixture.get("reviewerToken"), oldVersion)),
+                                                Map.class);
+                                return HttpStatus.valueOf(res.getStatusCode().value());
+                        });
+
+                        assertThat(ready.await(10, TimeUnit.SECONDS)).isTrue();
+                        start.countDown();
+
+                        HttpStatus supersedeStatus = supersedeCall.get(15, TimeUnit.SECONDS);
+                        HttpStatus revokeStatus = revokeCall.get(15, TimeUnit.SECONDS);
+
+                        List<HttpStatus> statuses = List.of(supersedeStatus, revokeStatus);
+                        assertThat(statuses.stream().filter(s -> s == HttpStatus.OK).count()).isEqualTo(1);
+                        assertThat(statuses.stream()
+                                        .filter(s -> s == HttpStatus.CONFLICT || s == HttpStatus.PRECONDITION_FAILED)
+                                        .count()).isEqualTo(1);
+
+                        if (supersedeStatus == HttpStatus.OK) {
+                                assertThat(jdbcTemplate.queryForObject(
+                                                "SELECT lifecycle_status FROM learning_proposals WHERE id = ?",
+                                                String.class, oldId)).isEqualTo("SUPERSEDED");
+                                assertThat(jdbcTemplate.queryForObject(
+                                                "SELECT superseded_by_learning_id FROM learning_proposals WHERE id = ?",
+                                                UUID.class, oldId)).isEqualTo(replId);
+                                assertThat(jdbcTemplate.queryForObject(
+                                                "SELECT supersedes_learning_id FROM learning_proposals WHERE id = ?",
+                                                UUID.class, replId)).isEqualTo(oldId);
+                                assertThat(jdbcTemplate.queryForObject(
+                                                "SELECT COUNT(*) FROM learning_reviews WHERE learning_id = ? AND action = 'SUPERSEDED'",
+                                                Integer.class, oldId)).isEqualTo(1);
+                                assertThat(jdbcTemplate.queryForObject(
+                                                "SELECT COUNT(*) FROM learning_reviews WHERE learning_id = ? AND action = 'REVOKED'",
+                                                Integer.class, oldId)).isZero();
+                        } else {
+                                assertThat(jdbcTemplate.queryForObject(
+                                                "SELECT lifecycle_status FROM learning_proposals WHERE id = ?",
+                                                String.class, oldId)).isEqualTo("REVOKED");
+                                assertThat(jdbcTemplate.queryForObject(
+                                                "SELECT superseded_by_learning_id FROM learning_proposals WHERE id = ?",
+                                                UUID.class, oldId)).isNull();
+                                assertThat(jdbcTemplate.queryForObject(
+                                                "SELECT supersedes_learning_id FROM learning_proposals WHERE id = ?",
+                                                UUID.class, replId)).isNull();
+                                assertThat(jdbcTemplate.queryForObject(
+                                                "SELECT COUNT(*) FROM learning_reviews WHERE learning_id = ? AND action = 'REVOKED'",
+                                                Integer.class, oldId)).isEqualTo(1);
+                                assertThat(jdbcTemplate.queryForObject(
+                                                "SELECT COUNT(*) FROM learning_reviews WHERE learning_id = ? AND action = 'SUPERSEDED'",
+                                                Integer.class, oldId)).isZero();
+                        }
+                } finally {
+                        executor.shutdownNow();
+                }
+        }
+
 }

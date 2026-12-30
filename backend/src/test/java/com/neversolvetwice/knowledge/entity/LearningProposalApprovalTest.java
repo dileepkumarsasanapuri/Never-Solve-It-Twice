@@ -275,6 +275,94 @@ class LearningProposalApprovalTest {
                                 .hasMessageContaining("pending or retrying");
         }
 
+        @Test
+        void markSupersededAndMarkSupersedesShouldLinkApprovedProposalsAndPreserveMetadata() {
+                UUID oldId = UUID.randomUUID();
+                UUID replacementId = UUID.randomUUID();
+
+                LearningProposal oldProposal = createApprovedProposal();
+                oldProposal.startIndexing(1);
+                oldProposal.markIndexed(1);
+                org.springframework.test.util.ReflectionTestUtils.setField(oldProposal, "id", oldId);
+
+                UUID approvedBy = oldProposal.getApprovedBy();
+                Integer approvedRevision = oldProposal.getApprovedRevision();
+                var approvedAt = oldProposal.getApprovedAt();
+                int revision = oldProposal.getRevision();
+
+                LearningProposal replacement = createApprovedProposal();
+                replacement.startIndexing(1);
+                replacement.markIndexed(1);
+                org.springframework.test.util.ReflectionTestUtils.setField(replacement, "id", replacementId);
+
+                oldProposal.markSuperseded(replacementId);
+                replacement.markSupersedes(oldId);
+
+                assertThat(oldProposal.getLifecycleStatus())
+                                .isEqualTo(LearningLifecycleStatus.SUPERSEDED);
+                assertThat(oldProposal.getSupersededByLearningId())
+                                .isEqualTo(replacementId);
+                assertThat(oldProposal.getApprovedBy()).isEqualTo(approvedBy);
+                assertThat(oldProposal.getApprovedRevision()).isEqualTo(approvedRevision);
+                assertThat(oldProposal.getApprovedAt()).isEqualTo(approvedAt);
+                assertThat(oldProposal.getIndexingStatus()).isEqualTo(LearningIndexingStatus.INDEXED);
+                assertThat(oldProposal.getRevision()).isEqualTo(revision);
+
+                assertThat(replacement.getLifecycleStatus())
+                                .isEqualTo(LearningLifecycleStatus.APPROVED);
+                assertThat(replacement.getSupersedesLearningId()).isEqualTo(oldId);
+        }
+
+        @Test
+        void markSupersededShouldRejectInvalidStatesAndIds() {
+                LearningProposal draft = createProposal(UUID.randomUUID());
+                assertThatThrownBy(() -> draft.markSuperseded(UUID.randomUUID()))
+                                .isInstanceOf(IllegalStateException.class)
+                                .hasMessageContaining("Only approved learnings");
+
+                LearningProposal approved = createApprovedProposal();
+                UUID selfId = UUID.randomUUID();
+                org.springframework.test.util.ReflectionTestUtils.setField(approved, "id", selfId);
+
+                assertThatThrownBy(() -> approved.markSuperseded(null))
+                                .isInstanceOf(IllegalArgumentException.class)
+                                .hasMessageContaining("required");
+
+                assertThatThrownBy(() -> approved.markSuperseded(selfId))
+                                .isInstanceOf(IllegalArgumentException.class)
+                                .hasMessageContaining("itself");
+
+                approved.markSuperseded(UUID.randomUUID());
+                assertThatThrownBy(() -> approved.markSuperseded(UUID.randomUUID()))
+                                .isInstanceOf(IllegalStateException.class)
+                                .hasMessageContaining("Only approved learnings");
+        }
+
+        @Test
+        void markSupersedesShouldRejectInvalidStatesAndIds() {
+                LearningProposal draft = createProposal(UUID.randomUUID());
+                assertThatThrownBy(() -> draft.markSupersedes(UUID.randomUUID()))
+                                .isInstanceOf(IllegalStateException.class)
+                                .hasMessageContaining("Only approved learnings");
+
+                LearningProposal approved = createApprovedProposal();
+                UUID selfId = UUID.randomUUID();
+                org.springframework.test.util.ReflectionTestUtils.setField(approved, "id", selfId);
+
+                assertThatThrownBy(() -> approved.markSupersedes(null))
+                                .isInstanceOf(IllegalArgumentException.class)
+                                .hasMessageContaining("required");
+
+                assertThatThrownBy(() -> approved.markSupersedes(selfId))
+                                .isInstanceOf(IllegalArgumentException.class)
+                                .hasMessageContaining("itself");
+
+                approved.markSupersedes(UUID.randomUUID());
+                assertThatThrownBy(() -> approved.markSupersedes(UUID.randomUUID()))
+                                .isInstanceOf(IllegalStateException.class)
+                                .hasMessageContaining("already supersedes");
+        }
+
         private LearningProposal createApprovedProposal() {
                 LearningProposal proposal = createProposal(UUID.randomUUID());
                 proposal.submitForReview();

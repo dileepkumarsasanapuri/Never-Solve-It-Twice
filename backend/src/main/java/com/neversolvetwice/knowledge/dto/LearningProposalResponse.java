@@ -50,6 +50,10 @@ public record LearningProposalResponse(
 
         long version,
 
+        UUID supersedesLearningId,
+
+        UUID supersededByLearningId,
+
         Instant createdAt,
 
         Instant updatedAt
@@ -79,6 +83,8 @@ public record LearningProposalResponse(
                 proposal.getIndexingStatus(),
                 proposal.getRevision(),
                 proposal.getVersion(),
+                proposal.getSupersedesLearningId(),
+                proposal.getSupersededByLearningId(),
                 proposal.getCreatedAt(),
                 proposal.getUpdatedAt());
     }

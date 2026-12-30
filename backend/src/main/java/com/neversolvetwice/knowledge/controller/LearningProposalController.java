@@ -23,6 +23,7 @@ import com.neversolvetwice.knowledge.service.LearningProposalService;
 import java.util.List;
 import org.springframework.web.bind.annotation.GetMapping;
 import com.neversolvetwice.knowledge.dto.LearningReviewResponse;
+import com.neversolvetwice.knowledge.dto.SupersedeLearningProposalRequest;
 import jakarta.validation.Valid;
 
 @RestController
@@ -298,6 +299,31 @@ public class LearningProposalController {
                 expectedVersion);
 
         return ResponseEntity.accepted()
+                .header("ETag", "\"" + response.version() + "\"")
+                .body(response);
+    }
+
+    @PostMapping("/{proposalId}/supersede")
+    public ResponseEntity<LearningProposalResponse> supersedeProposal(
+            @PathVariable UUID organizationId,
+            @PathVariable UUID projectId,
+            @PathVariable UUID proposalId,
+            @Valid @RequestBody SupersedeLearningProposalRequest request,
+            @RequestHeader(value = "If-Match", required = false) String ifMatch,
+            @AuthenticationPrincipal Jwt jwt) {
+
+        long expectedVersion = parseIfMatchVersion(ifMatch);
+        UUID authenticatedUserId = UUID.fromString(jwt.getSubject());
+
+        LearningProposalResponse response = learningProposalService.supersedeProposal(
+                organizationId,
+                projectId,
+                proposalId,
+                request,
+                authenticatedUserId,
+                expectedVersion);
+
+        return ResponseEntity.ok()
                 .header("ETag", "\"" + response.version() + "\"")
                 .body(response);
     }

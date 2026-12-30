@@ -2,6 +2,7 @@ package com.neversolvetwice.knowledge.repository;
 
 import java.sql.Connection;
 import java.sql.PreparedStatement;
+import java.util.Optional;
 import java.util.UUID;
 
 import org.springframework.jdbc.core.ConnectionCallback;
@@ -133,6 +134,31 @@ public class KnowledgeEmbeddingRepository {
                 dimensions,
                 contentHash,
                 embeddingResult);
+    }
+
+    public Optional<Integer> findIndexedRevision(
+            UUID learningId,
+            UUID organizationId,
+            UUID projectId) {
+
+        String sql = """
+                SELECT revision
+                FROM knowledge_embeddings
+                WHERE learning_id = ?
+                  AND organization_id = ?
+                  AND project_id = ?
+                """;
+
+        return jdbcTemplate.query(
+                sql,
+                statement -> {
+                    statement.setObject(1, learningId);
+                    statement.setObject(2, organizationId);
+                    statement.setObject(3, projectId);
+                },
+                resultSet -> resultSet.next()
+                        ? Optional.of(resultSet.getInt("revision"))
+                        : Optional.empty());
     }
 
     private int executeUpsert(

@@ -99,6 +99,8 @@ interface ProjectLearningProposal {
   indexingStatus: string;
   revision: number;
   version: number;
+  supersedesLearningId?: string | null;
+  supersededByLearningId?: string | null;
   createdAt: string;
   updatedAt: string;
 }

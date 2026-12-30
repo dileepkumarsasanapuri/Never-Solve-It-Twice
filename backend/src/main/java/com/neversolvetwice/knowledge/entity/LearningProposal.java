@@ -365,6 +365,63 @@ public class LearningProposal {
         this.indexingStatus = LearningIndexingStatus.RETRYING;
     }
 
+    /**
+     * Marks an approved learning as superseded by an approved, indexed replacement.
+     *
+     * Policy: any authorized project reviewer (canReview=true) may supersede
+     * (consistent with revoke), since the replacement must already have passed
+     * independent review. Preserves content, revision, approval metadata, and
+     * indexing metadata for audit purposes.
+     */
+    public void markSuperseded(UUID replacementLearningId) {
+        if (lifecycleStatus != LearningLifecycleStatus.APPROVED) {
+            throw new IllegalStateException(
+                    "Only approved learnings can be superseded.");
+        }
+
+        if (supersededByLearningId != null) {
+            throw new IllegalStateException(
+                    "This learning has already been superseded.");
+        }
+
+        if (replacementLearningId == null) {
+            throw new IllegalArgumentException(
+                    "Replacement learning ID is required.");
+        }
+
+        if (this.id != null && this.id.equals(replacementLearningId)) {
+            throw new IllegalArgumentException(
+                    "A learning cannot supersede itself.");
+        }
+
+        this.lifecycleStatus = LearningLifecycleStatus.SUPERSEDED;
+        this.supersededByLearningId = replacementLearningId;
+    }
+
+    public void markSupersedes(UUID previousLearningId) {
+        if (lifecycleStatus != LearningLifecycleStatus.APPROVED) {
+            throw new IllegalStateException(
+                    "Only approved learnings can supersede another learning.");
+        }
+
+        if (supersedesLearningId != null) {
+            throw new IllegalStateException(
+                    "This learning already supersedes another learning.");
+        }
+
+        if (previousLearningId == null) {
+            throw new IllegalArgumentException(
+                    "Previous learning ID is required.");
+        }
+
+        if (this.id != null && this.id.equals(previousLearningId)) {
+            throw new IllegalArgumentException(
+                    "A learning cannot supersede itself.");
+        }
+
+        this.supersedesLearningId = previousLearningId;
+    }
+
     private void requireApprovedRevision(int eventRevision) {
         if (lifecycleStatus != LearningLifecycleStatus.APPROVED) {
             throw new IllegalStateException(

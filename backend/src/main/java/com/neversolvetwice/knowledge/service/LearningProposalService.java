@@ -30,6 +30,9 @@ import com.neversolvetwice.project.repository.ProjectMembershipRepository;
 import com.neversolvetwice.project.repository.ProjectRepository;
 import com.neversolvetwice.knowledge.dto.LearningReviewRequest;
 import com.neversolvetwice.knowledge.dto.LearningReviewResponse;
+import com.neversolvetwice.knowledge.dto.SupersedeLearningProposalRequest;
+import com.neversolvetwice.knowledge.entity.LearningIndexingStatus;
+import com.neversolvetwice.knowledge.repository.KnowledgeEmbeddingRepository;
 import com.neversolvetwice.knowledge.entity.LearningReview;
 import com.neversolvetwice.knowledge.entity.LearningReviewAction;
 import com.neversolvetwice.knowledge.repository.LearningReviewRepository;
@@ -50,6 +53,7 @@ public class LearningProposalService {
     private final LearningProposalRepository learningProposalRepository;
     private final LearningReviewRepository learningReviewRepository;
     private final OutboxEventRepository outboxEventRepository;
+    private final KnowledgeEmbeddingRepository knowledgeEmbeddingRepository;
     private final EmbeddingProperties embeddingProperties;
 
     public LearningProposalService(
@@ -62,6 +66,7 @@ public class LearningProposalService {
             LearningProposalRepository learningProposalRepository,
             LearningReviewRepository learningReviewRepository,
             OutboxEventRepository outboxEventRepository,
+            KnowledgeEmbeddingRepository knowledgeEmbeddingRepository,
             EmbeddingProperties embeddingProperties) {
 
         this.organizationRepository = organizationRepository;
@@ -73,6 +78,7 @@ public class LearningProposalService {
         this.learningProposalRepository = learningProposalRepository;
         this.learningReviewRepository = learningReviewRepository;
         this.outboxEventRepository = outboxEventRepository;
+        this.knowledgeEmbeddingRepository = knowledgeEmbeddingRepository;
         this.embeddingProperties = embeddingProperties;
     }
 
@@ -695,9 +701,9 @@ public class LearningProposalService {
 
         requireActiveProject(project);
 
-        LearningProposal proposal = learningProposalRepository.findById(proposalId)
-                .filter(p -> p.getOrganizationId().equals(organizationId)
-                        && p.getProjectId().equals(projectId))
+        LearningProposal proposal = learningProposalRepository
+                .findByIdAndOrganizationIdAndProjectIdForUpdate(
+                        proposalId, organizationId, projectId)
                 .orElseThrow(() -> new ResponseStatusException(
                         HttpStatus.NOT_FOUND,
                         "Learning proposal not found."));
@@ -947,6 +953,189 @@ public class LearningProposalService {
         outboxEventRepository.saveAndFlush(event);
 
         return LearningProposalResponse.from(saved);
+    }
+
+    @Transactional
+    public LearningProposalResponse supersedeProposal(
+            UUID organizationId,
+            UUID projectId,
+            UUID oldLearningId,
+            SupersedeLearningProposalRequest request,
+            UUID authenticatedUserId,
+            long expectedVersion) {
+
+        if (!organizationRepository.existsById(organizationId)) {
+            throw new ResponseStatusException(
+                    HttpStatus.NOT_FOUND,
+                    "Organization not found.");
+        }
+
+        Project project = projectRepository.findById(projectId)
+                .filter(p -> p.getOrganizationId().equals(organizationId))
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND,
+                        "Project not found."));
+
+        if (!organizationMembershipRepository.existsByOrganizationIdAndUserId(
+                organizationId, authenticatedUserId)) {
+            throw new ResponseStatusException(
+                    HttpStatus.FORBIDDEN,
+                    "You are not a member of this organization.");
+        }
+
+        ProjectMembership membership = projectMembershipRepository
+                .findByProjectIdAndUserId(projectId, authenticatedUserId)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.FORBIDDEN,
+                        "You are not a member of this project."));
+
+        if (!membership.isCanReview()) {
+            throw new ResponseStatusException(
+                    HttpStatus.FORBIDDEN,
+                    "You do not have permission to supersede learnings.");
+        }
+
+        requireActiveProject(project);
+
+        UUID replacementLearningId = request.replacementLearningId();
+
+        if (oldLearningId.equals(replacementLearningId)) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "A learning cannot supersede itself.");
+        }
+
+        String comments = request.comments().trim();
+
+        if (comments.isEmpty()) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Supersession comments cannot be blank.");
+        }
+
+        // Lock both rows in deterministic UUID order to avoid deadlocks
+        // under concurrent A->B and B->A requests.
+        UUID firstId = oldLearningId.compareTo(replacementLearningId) < 0
+                ? oldLearningId
+                : replacementLearningId;
+        UUID secondId = firstId.equals(oldLearningId)
+                ? replacementLearningId
+                : oldLearningId;
+
+        LearningProposal first = learningProposalRepository
+                .findByIdAndOrganizationIdAndProjectIdForUpdate(
+                        firstId, organizationId, projectId)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND,
+                        firstId.equals(oldLearningId)
+                                ? "Learning proposal not found."
+                                : "Replacement learning not found."));
+
+        LearningProposal second = learningProposalRepository
+                .findByIdAndOrganizationIdAndProjectIdForUpdate(
+                        secondId, organizationId, projectId)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND,
+                        secondId.equals(oldLearningId)
+                                ? "Learning proposal not found."
+                                : "Replacement learning not found."));
+
+        LearningProposal oldProposal = firstId.equals(oldLearningId) ? first : second;
+        LearningProposal replacement = firstId.equals(oldLearningId) ? second : first;
+
+        if (oldProposal.getVersion() != expectedVersion) {
+            throw new ResponseStatusException(
+                    HttpStatus.PRECONDITION_FAILED,
+                    "The proposal has changed. Fetch its latest version before superseding.");
+        }
+
+        if (oldProposal.getLifecycleStatus() != LearningLifecycleStatus.APPROVED
+                || oldProposal.getSupersededByLearningId() != null) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Only active approved learnings can be superseded.");
+        }
+
+        if (replacement.getLifecycleStatus() != LearningLifecycleStatus.APPROVED
+                || replacement.getSupersededByLearningId() != null) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Replacement learning must be an active approved learning.");
+        }
+
+        if (replacement.getSupersedesLearningId() != null) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Replacement learning already supersedes another learning.");
+        }
+
+        if (replacement.getIndexingStatus() != LearningIndexingStatus.INDEXED
+                || replacement.getApprovedRevision() == null
+                || replacement.getRevision() != replacement.getApprovedRevision()) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Replacement learning must be indexed at its approved revision before superseding.");
+        }
+
+        Integer indexedRevision = knowledgeEmbeddingRepository
+                .findIndexedRevision(replacementLearningId, organizationId, projectId)
+                .orElse(null);
+
+        if (indexedRevision == null
+                || !indexedRevision.equals(replacement.getApprovedRevision())) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Replacement learning embedding is missing or does not match its approved revision.");
+        }
+
+        ensureNoSupersessionCycle(organizationId, projectId, oldProposal, replacementLearningId);
+
+        oldProposal.markSuperseded(replacementLearningId);
+        replacement.markSupersedes(oldLearningId);
+
+        LearningReview review = new LearningReview(
+                organizationId,
+                projectId,
+                oldLearningId,
+                authenticatedUserId,
+                LearningReviewAction.SUPERSEDED,
+                comments,
+                oldProposal.getRevision());
+
+        LearningProposal superseded = learningProposalRepository.saveAndFlush(oldProposal);
+        learningProposalRepository.saveAndFlush(replacement);
+        learningReviewRepository.saveAndFlush(review);
+
+        return LearningProposalResponse.from(superseded);
+    }
+
+    private void ensureNoSupersessionCycle(
+            UUID organizationId,
+            UUID projectId,
+            LearningProposal oldProposal,
+            UUID replacementLearningId) {
+
+        java.util.Set<UUID> visited = new java.util.HashSet<>();
+        visited.add(oldProposal.getId());
+
+        UUID cursor = oldProposal.getSupersedesLearningId();
+
+        while (cursor != null) {
+            if (cursor.equals(replacementLearningId)) {
+                throw new ResponseStatusException(
+                        HttpStatus.CONFLICT,
+                        "Superseding this learning would create a supersession cycle.");
+            }
+
+            if (!visited.add(cursor)) {
+                break;
+            }
+
+            cursor = learningProposalRepository
+                    .findByIdAndOrganizationIdAndProjectId(cursor, organizationId, projectId)
+                    .map(LearningProposal::getSupersedesLearningId)
+                    .orElse(null);
+        }
     }
 
     @Transactional(readOnly = true)

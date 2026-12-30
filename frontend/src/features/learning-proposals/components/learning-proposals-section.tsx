@@ -24,6 +24,8 @@ interface LearningProposal {
   indexingStatus: string;
   revision: number;
   version: number;
+  supersedesLearningId?: string | null;
+  supersededByLearningId?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -153,6 +155,12 @@ export function LearningProposalsSection({
   const router = useRouter();
 
   const [comments, setComments] = useState<Record<string, string>>({});
+  const [supersedeComments, setSupersedeComments] = useState<
+    Record<string, string>
+  >({});
+  const [replacementIds, setReplacementIds] = useState<Record<string, string>>(
+    {},
+  );
   const [editingProposalId, setEditingProposalId] = useState<string | null>(
     null,
   );
@@ -451,6 +459,80 @@ export function LearningProposalsSection({
     }
   }
 
+  async function handleSupersede(proposal: LearningProposal) {
+    const replacementLearningId = (replacementIds[proposal.id] ?? "").trim();
+    const note = (supersedeComments[proposal.id] ?? "").trim();
+
+    setError(null);
+    setSuccess(null);
+
+    if (!replacementLearningId) {
+      setError("Select an approved, indexed replacement learning first.");
+      return;
+    }
+
+    if (!note) {
+      setError("Supersession comments are required.");
+      return;
+    }
+
+    if (note.length > 5000) {
+      setError("Supersession comments must be 5000 characters or fewer.");
+      return;
+    }
+
+    setPendingProposalId(proposal.id);
+
+    try {
+      const csrfToken = await getCsrfToken();
+
+      const response = await authFetch(
+        `/api/organizations/${organizationId}/projects/${projectId}/learning-proposals/${proposal.id}/supersede`,
+        {
+          method: "POST",
+          headers: {
+            Accept: "application/json",
+            "Content-Type": "application/json",
+            "X-CSRF-Token": csrfToken,
+            "If-Match": `"${proposal.version}"`,
+          },
+          body: JSON.stringify({
+            replacementLearningId,
+            comments: note,
+          }),
+        },
+      );
+
+      if (!response.ok) {
+        let responseBody: unknown = null;
+
+        try {
+          responseBody = await response.json();
+        } catch {
+          // Use the fallback message below.
+        }
+
+        throw new Error(
+          responseErrorMessage(responseBody) ??
+            "Unable to supersede this learning. Please try again.",
+        );
+      }
+
+      setSupersedeComments((current) => ({ ...current, [proposal.id]: "" }));
+      setReplacementIds((current) => ({ ...current, [proposal.id]: "" }));
+      setSuccess("Learning superseded by the selected replacement.");
+      router.refresh();
+    } catch (requestError) {
+      setError(
+        requestError instanceof Error
+          ? requestError.message
+          : "Unable to supersede this learning. Check your connection and try again.",
+      );
+    } finally {
+      setPendingProposalId(null);
+    }
+  }
+
   return (
     <section
       aria-labelledby="learning-proposals-heading"
@@ -522,6 +604,22 @@ export function LearningProposalsSection({
               canReview &&
               projectActive &&
               proposal.lifecycleStatus === "APPROVED";
+
+            const replacementCandidates = proposals.filter(
+              (candidate) =>
+                candidate.id !== proposal.id &&
+                candidate.lifecycleStatus === "APPROVED" &&
+                candidate.indexingStatus === "INDEXED" &&
+                !candidate.supersededByLearningId &&
+                !candidate.supersedesLearningId,
+            );
+
+            const canSupersedeProposal =
+              canReview &&
+              projectActive &&
+              proposal.lifecycleStatus === "APPROVED" &&
+              !proposal.supersededByLearningId &&
+              replacementCandidates.length > 0;
 
             const canRetryIndexing =
               canReview &&
@@ -648,6 +746,16 @@ export function LearningProposalsSection({
                   <span>Version {proposal.version}</span>
                   <span>Updated {formatDate(proposal.updatedAt)}</span>
                   <span>{indexingDescription(proposal.indexingStatus)}</span>
+                  {proposal.supersedesLearningId ? (
+                    <span className="font-mono">
+                      Supersedes {proposal.supersedesLearningId}
+                    </span>
+                  ) : null}
+                  {proposal.supersededByLearningId ? (
+                    <span className="font-mono">
+                      Superseded by {proposal.supersededByLearningId}
+                    </span>
+                  ) : null}
                 </div>
 
                 {canEditProposal ? (
@@ -937,6 +1045,72 @@ export function LearningProposalsSection({
                       className="rounded-lg border border-border px-4 py-2.5 text-sm font-medium hover:bg-background disabled:cursor-not-allowed disabled:opacity-60"
                     >
                       {isSubmitting ? "Retrying..." : "Retry indexing"}
+                    </button>
+                  </div>
+                ) : null}
+
+                {canSupersedeProposal ? (
+                  <div className="mt-5 border-t border-border pt-5">
+                    <h4 className="text-sm font-semibold">Supersede learning</h4>
+                    <p className="mt-1 text-xs text-muted">
+                      Select an approved, indexed replacement from this project.
+                      This learning will be marked superseded and removed from
+                      retrieval immediately.
+                    </p>
+                    <label
+                      htmlFor={`supersede-replacement-${proposal.id}`}
+                      className="mb-2 mt-3 block text-sm font-medium"
+                    >
+                      Replacement learning
+                    </label>
+                    <select
+                      id={`supersede-replacement-${proposal.id}`}
+                      value={replacementIds[proposal.id] ?? ""}
+                      onChange={(event) =>
+                        setReplacementIds((current) => ({
+                          ...current,
+                          [proposal.id]: event.target.value,
+                        }))
+                      }
+                      disabled={isSubmitting || anotherReviewIsSubmitting}
+                      className="w-full rounded-lg border border-border bg-background px-4 py-3 text-sm outline-none transition focus-visible:ring-2 focus-visible:ring-focus disabled:cursor-not-allowed disabled:opacity-60"
+                    >
+                      <option value="">Choose a replacement learning</option>
+                      {replacementCandidates.map((candidate) => (
+                        <option key={candidate.id} value={candidate.id}>
+                          {candidate.problem} ({candidate.component} · rev{" "}
+                          {candidate.revision})
+                        </option>
+                      ))}
+                    </select>
+                    <label
+                      htmlFor={`supersede-comments-${proposal.id}`}
+                      className="mb-2 mt-3 block text-sm font-medium"
+                    >
+                      Supersession comments
+                    </label>
+                    <textarea
+                      id={`supersede-comments-${proposal.id}`}
+                      rows={2}
+                      maxLength={5000}
+                      value={supersedeComments[proposal.id] ?? ""}
+                      onChange={(event) =>
+                        setSupersedeComments((current) => ({
+                          ...current,
+                          [proposal.id]: event.target.value,
+                        }))
+                      }
+                      disabled={isSubmitting || anotherReviewIsSubmitting}
+                      className="w-full rounded-lg border border-border bg-background px-4 py-3 text-sm outline-none transition focus-visible:ring-2 focus-visible:ring-focus disabled:cursor-not-allowed disabled:opacity-60"
+                      placeholder="Explain why the selected learning replaces this one."
+                    />
+                    <button
+                      type="button"
+                      onClick={() => handleSupersede(proposal)}
+                      disabled={isSubmitting || anotherReviewIsSubmitting}
+                      className="mt-3 rounded-lg border border-border px-4 py-2.5 text-sm font-medium hover:bg-background disabled:cursor-not-allowed disabled:opacity-60"
+                    >
+                      {isSubmitting ? "Superseding..." : "Supersede"}
                     </button>
                   </div>
                 ) : null}
