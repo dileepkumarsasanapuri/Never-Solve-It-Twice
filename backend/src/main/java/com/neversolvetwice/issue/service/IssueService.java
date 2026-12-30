@@ -1,6 +1,7 @@
 
 package com.neversolvetwice.issue.service;
 
+import com.neversolvetwice.common.util.PaginationUtils;
 import com.neversolvetwice.issue.dto.CreateIssueRequest;
 import com.neversolvetwice.issue.dto.IssueResponse;
 import com.neversolvetwice.issue.entity.Issue;
@@ -14,12 +15,13 @@ import com.neversolvetwice.project.entity.ProjectStatus;
 import com.neversolvetwice.project.repository.ProjectMembershipRepository;
 import com.neversolvetwice.project.repository.ProjectRepository;
 
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
-import java.util.List;
 import java.util.UUID;
 
 @Service
@@ -80,23 +82,29 @@ public class IssueService {
     }
 
     @Transactional(readOnly = true)
-    public List<IssueResponse> getProjectIssues(
+    public Page<IssueResponse> getProjectIssues(
             UUID organizationId,
             UUID projectId,
-            UUID authenticatedUserId) {
+            UUID authenticatedUserId,
+            int page,
+            int size) {
 
         authorizeProjectAccess(
                 organizationId,
                 projectId,
                 authenticatedUserId);
 
+        Pageable pageable = PaginationUtils.createPageable(
+                page,
+                size,
+                PaginationUtils.CREATED_AT_DESC_ID_DESC);
+
         return issueRepository
-                .findAllByProjectIdAndOrganizationIdOrderByCreatedAtDesc(
+                .findAllByProjectIdAndOrganizationId(
                         projectId,
-                        organizationId)
-                .stream()
-                .map(this::toResponse)
-                .toList();
+                        organizationId,
+                        pageable)
+                .map(this::toResponse);
     }
 
     @Transactional(readOnly = true)

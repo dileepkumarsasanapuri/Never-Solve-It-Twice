@@ -9,6 +9,7 @@ import com.neversolvetwice.issue.service.ResolutionService;
 
 import jakarta.validation.Valid;
 
+import org.springframework.data.domain.Page;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -49,19 +50,23 @@ public class ResolutionController {
     }
 
     @GetMapping
-    public ResponseEntity<List<ResolutionResponse>> getIssueResolutions(
+    public ResponseEntity<Page<ResolutionResponse>> getIssueResolutions(
             @PathVariable UUID organizationId,
             @PathVariable UUID projectId,
             @PathVariable UUID issueId,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "10") int size,
             @AuthenticationPrincipal Jwt jwt) {
 
         UUID authenticatedUserId = UUID.fromString(jwt.getSubject());
 
-        List<ResolutionResponse> responses = resolutionService.getIssueResolutions(
+        Page<ResolutionResponse> responses = resolutionService.getIssueResolutions(
                 organizationId,
                 projectId,
                 issueId,
-                authenticatedUserId);
+                authenticatedUserId,
+                page,
+                size);
 
         return ResponseEntity.ok(responses);
     }

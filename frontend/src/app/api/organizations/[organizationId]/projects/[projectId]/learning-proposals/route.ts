@@ -2,6 +2,13 @@ import { NextResponse } from "next/server";
 import { validateCsrfRequest } from "@/lib/server/csrf";
 import { backendRequest } from "@/lib/server/api-client";
 import {
+  DEFAULT_PAGE,
+  DEFAULT_PAGE_SIZE,
+  MAX_PAGE_SIZE,
+  parseNonNegativeInt,
+  type PageResponse,
+} from "@/lib/pagination";
+import {
   apiErrorResponse,
   backendErrorResponse,
   getAccessToken,
@@ -185,7 +192,7 @@ export async function POST(request: Request, context: RouteContext) {
 }
 
 export async function GET(
-  _request: Request,
+  request: Request,
   context: RouteContext,
 ) {
   const { organizationId, projectId } = await context.params;
@@ -204,9 +211,40 @@ export async function GET(
     return unauthenticatedResponse();
   }
 
+  const incoming = new URL(request.url).searchParams;
+  const page = parseNonNegativeInt(incoming.get("page"), DEFAULT_PAGE);
+  const size = parseNonNegativeInt(incoming.get("size"), DEFAULT_PAGE_SIZE);
+
+  if (page === null || size === null || size < 1 || size > MAX_PAGE_SIZE) {
+    return apiErrorResponse(
+      400,
+      "INVALID_PAGINATION",
+      "Page must be non-negative and page size must be between 1 and 50.",
+    );
+  }
+
+  const rawEligible = incoming.get("eligibleForSupersede");
+  if (rawEligible !== null && rawEligible !== "true" && rawEligible !== "false") {
+    return apiErrorResponse(
+      400,
+      "INVALID_FILTER",
+      "eligibleForSupersede must be true or false.",
+    );
+  }
+
+  const query = new URLSearchParams({
+    page: String(page),
+    size: String(size),
+  });
+  if (rawEligible === "true") {
+    query.set("eligibleForSupersede", "true");
+  }
+
   try {
-    const proposals = await backendRequest<LearningProposalResponse[]>(
-      `/api/v1/organizations/${organizationId}/projects/${projectId}/learning-proposals`,
+    const proposals = await backendRequest<
+      PageResponse<LearningProposalResponse>
+    >(
+      `/api/v1/organizations/${organizationId}/projects/${projectId}/learning-proposals?${query.toString()}`,
       { accessToken },
     );
 

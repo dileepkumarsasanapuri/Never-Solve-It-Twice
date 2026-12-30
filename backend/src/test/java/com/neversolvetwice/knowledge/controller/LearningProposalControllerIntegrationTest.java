@@ -2991,17 +2991,20 @@ class LearningProposalControllerIntegrationTest {
                 assertThat(pendingDetail.getBody().get("lifecycleStatus"))
                                 .isEqualTo("PENDING_REVIEW");
 
-                ResponseEntity<List> proposalList = restTemplate.exchange(
+                ResponseEntity<Map> proposalList = restTemplate.exchange(
                                 proposalUrl(
                                                 fixture.get("organizationId"),
                                                 fixture.get("projectId")),
                                 HttpMethod.GET,
                                 new HttpEntity<>(createAuthHeaders(fixture.get("reviewerToken"))),
-                                List.class);
+                                Map.class);
 
                 assertThat(proposalList.getStatusCode()).isEqualTo(HttpStatus.OK);
-                assertThat(proposalList.getBody()).hasSize(1);
-                assertThat(((Map) proposalList.getBody().get(0)).get("id").toString())
+                assertThat(proposalList.getBody()).isNotNull();
+                assertThat(proposalList.getBody().get("totalElements")).isEqualTo(1);
+                List<Map> listedProposals = (List<Map>) proposalList.getBody().get("content");
+                assertThat(listedProposals).hasSize(1);
+                assertThat(listedProposals.get(0).get("id").toString())
                                 .isEqualTo(fixture.get("proposalId"));
 
                 Map<String, String> orgOnlyUser = registerAndLogin();
@@ -3616,6 +3619,68 @@ class LearningProposalControllerIntegrationTest {
                         }
                 } finally {
                         executor.shutdownNow();
+                }
+        }
+
+        @Test
+        void shouldPaginateLearningProposalsAndFilterEligibleReplacements() {
+                Map<String, String> draft = createDraftProposalFixture();
+                String orgId = draft.get("organizationId");
+                String projectId = draft.get("projectId");
+                String ownerToken = draft.get("ownerToken");
+                String reviewerToken = draft.get("reviewerToken");
+                String reviewerId = draft.get("reviewerId");
+
+                Map<String, String> indexedOne = createDraftProposalFixture(
+                                orgId, projectId, ownerToken, reviewerToken, reviewerId);
+                Map<String, String> indexedTwo = createDraftProposalFixture(
+                                orgId, projectId, ownerToken, reviewerToken, reviewerId);
+
+                approveAndIndexForRetrievalTest(indexedOne, "7".repeat(64));
+                approveAndIndexForRetrievalTest(indexedTwo, "8".repeat(64));
+
+                ResponseEntity<Map> page0 = restTemplate.exchange(
+                                proposalUrl(orgId, projectId) + "?page=0&size=2",
+                                HttpMethod.GET,
+                                new HttpEntity<>(createAuthHeaders(reviewerToken)),
+                                Map.class);
+                assertThat(page0.getStatusCode()).isEqualTo(HttpStatus.OK);
+                assertThat(page0.getBody()).isNotNull();
+                assertThat(page0.getBody().get("totalElements")).isEqualTo(3);
+                assertThat(page0.getBody().get("totalPages")).isEqualTo(2);
+                assertThat((List<?>) page0.getBody().get("content")).hasSize(2);
+
+                ResponseEntity<Map> page1 = restTemplate.exchange(
+                                proposalUrl(orgId, projectId) + "?page=1&size=2",
+                                HttpMethod.GET,
+                                new HttpEntity<>(createAuthHeaders(reviewerToken)),
+                                Map.class);
+                assertThat(page1.getStatusCode()).isEqualTo(HttpStatus.OK);
+                assertThat(page1.getBody()).isNotNull();
+                assertThat((List<?>) page1.getBody().get("content")).hasSize(1);
+
+                ResponseEntity<Map> eligible = restTemplate.exchange(
+                                proposalUrl(orgId, projectId) + "?page=0&size=50&eligibleForSupersede=true",
+                                HttpMethod.GET,
+                                new HttpEntity<>(createAuthHeaders(reviewerToken)),
+                                Map.class);
+                assertThat(eligible.getStatusCode()).isEqualTo(HttpStatus.OK);
+                assertThat(eligible.getBody()).isNotNull();
+                assertThat(eligible.getBody().get("totalElements")).isEqualTo(2);
+                List<Map> eligibleContent = (List<Map>) eligible.getBody().get("content");
+                assertThat(eligibleContent)
+                                .extracting(item -> item.get("id").toString())
+                                .containsExactlyInAnyOrder(
+                                                indexedOne.get("proposalId"),
+                                                indexedTwo.get("proposalId"));
+
+                for (String query : List.of("?page=-1&size=10", "?page=0&size=0", "?page=0&size=51")) {
+                        ResponseEntity<Map> invalid = restTemplate.exchange(
+                                        proposalUrl(orgId, projectId) + query,
+                                        HttpMethod.GET,
+                                        new HttpEntity<>(createAuthHeaders(reviewerToken)),
+                                        Map.class);
+                        assertThat(invalid.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
                 }
         }
 

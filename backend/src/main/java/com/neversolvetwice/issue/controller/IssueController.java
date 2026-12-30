@@ -7,13 +7,13 @@ import com.neversolvetwice.issue.service.IssueService;
 
 import jakarta.validation.Valid;
 
+import org.springframework.data.domain.Page;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.*;
 
-import java.util.List;
 import java.util.UUID;
 
 @RestController
@@ -47,17 +47,21 @@ public class IssueController {
     }
 
     @GetMapping
-    public ResponseEntity<List<IssueResponse>> getProjectIssues(
+    public ResponseEntity<Page<IssueResponse>> getProjectIssues(
             @PathVariable UUID organizationId,
             @PathVariable UUID projectId,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "10") int size,
             @AuthenticationPrincipal Jwt jwt) {
 
         UUID authenticatedUserId = UUID.fromString(jwt.getSubject());
 
-        List<IssueResponse> response = issueService.getProjectIssues(
+        Page<IssueResponse> response = issueService.getProjectIssues(
                 organizationId,
                 projectId,
-                authenticatedUserId);
+                authenticatedUserId,
+                page,
+                size);
 
         return ResponseEntity.ok(response);
     }

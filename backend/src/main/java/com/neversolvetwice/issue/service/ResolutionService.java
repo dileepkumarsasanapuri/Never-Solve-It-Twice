@@ -1,6 +1,7 @@
 
 package com.neversolvetwice.issue.service;
 
+import com.neversolvetwice.common.util.PaginationUtils;
 import com.neversolvetwice.issue.dto.CreateResolutionRequest;
 import com.neversolvetwice.issue.dto.ResolutionResponse;
 import com.neversolvetwice.issue.dto.SubmitVerificationRequest;
@@ -23,6 +24,8 @@ import com.neversolvetwice.project.entity.ProjectStatus;
 import com.neversolvetwice.project.repository.ProjectMembershipRepository;
 import com.neversolvetwice.project.repository.ProjectRepository;
 
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -92,23 +95,28 @@ public class ResolutionService {
     }
 
     @Transactional(readOnly = true)
-    public List<ResolutionResponse> getIssueResolutions(
+    public Page<ResolutionResponse> getIssueResolutions(
             UUID organizationId,
             UUID projectId,
             UUID issueId,
-            UUID authenticatedUserId) {
+            UUID authenticatedUserId,
+            int page,
+            int size) {
 
         authorizeProjectAccess(
                 organizationId, projectId, authenticatedUserId);
 
         findIssue(organizationId, projectId, issueId);
 
+        Pageable pageable = PaginationUtils.createPageable(
+                page,
+                size,
+                PaginationUtils.CREATED_AT_DESC_ID_DESC);
+
         return resolutionRepository
-                .findAllByIssueIdAndProjectIdAndOrganizationIdOrderByCreatedAtDesc(
-                        issueId, projectId, organizationId)
-                .stream()
-                .map(this::toResponse)
-                .toList();
+                .findAllByIssueIdAndProjectIdAndOrganizationId(
+                        issueId, projectId, organizationId, pageable)
+                .map(this::toResponse);
     }
 
     @Transactional

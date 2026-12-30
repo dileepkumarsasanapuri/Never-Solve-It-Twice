@@ -15,6 +15,11 @@ import {
   type Verification,
   type VerificationOutcome,
 } from "@/features/issues/resolution-types";
+import {
+  DEFAULT_PAGE_SIZE,
+  isPageResponse,
+  type PageResponse,
+} from "@/lib/pagination";
 
 interface ResolutionPanelProps {
   organizationId: string;
@@ -130,6 +135,10 @@ export function ResolutionPanel({
     `/projects/${projectId}/issues/${issueId}/resolutions`;
 
   const [resolutions, setResolutions] = useState<Resolution[]>([]);
+  const [page, setPage] = useState(0);
+  const [pageInfo, setPageInfo] = useState<PageResponse<Resolution> | null>(
+    null,
+  );
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -159,40 +168,55 @@ export function ResolutionPanel({
     Record<string, LearningProposal>
   >({});
 
-  const loadResolutions = useCallback(async () => {
-    try {
-      const data = await apiRequest<unknown>(baseUrl, "GET");
+  const loadResolutions = useCallback(
+    async (targetPage: number = page) => {
+      setLoading(true);
 
-      if (!Array.isArray(data) || !data.every(isResolution)) {
-        throw new Error("The server returned invalid resolution data.");
+      try {
+        const data = await apiRequest<unknown>(
+          `${baseUrl}?page=${targetPage}&size=${DEFAULT_PAGE_SIZE}`,
+          "GET",
+        );
+
+        if (!isPageResponse(data, isResolution)) {
+          throw new Error("The server returned invalid resolution data.");
+        }
+
+        setResolutions(data.content);
+        setPageInfo(data);
+        setError(null);
+      } catch (cause) {
+        setError(
+          cause instanceof Error
+            ? cause.message
+            : "Unable to load resolutions.",
+        );
+      } finally {
+        setLoading(false);
       }
-
-      setResolutions(data);
-      setError(null);
-    } catch (cause) {
-      setError(
-        cause instanceof Error
-          ? cause.message
-          : "Unable to load resolutions.",
-      );
-    } finally {
-      setLoading(false);
-    }
-  }, [baseUrl]);
+    },
+    [baseUrl, page],
+  );
 
   useEffect(() => {
     let cancelled = false;
 
-    async function loadInitialResolutions() {
-      try {
-        const data = await apiRequest<unknown>(baseUrl, "GET");
+    async function loadResolutionsForPage() {
+      setLoading(true);
 
-        if (!Array.isArray(data) || !data.every(isResolution)) {
+      try {
+        const data = await apiRequest<unknown>(
+          `${baseUrl}?page=${page}&size=${DEFAULT_PAGE_SIZE}`,
+          "GET",
+        );
+
+        if (!isPageResponse(data, isResolution)) {
           throw new Error("The server returned invalid resolution data.");
         }
 
         if (!cancelled) {
-          setResolutions(data);
+          setResolutions(data.content);
+          setPageInfo(data);
           setError(null);
         }
       } catch (cause) {
@@ -210,12 +234,12 @@ export function ResolutionPanel({
       }
     }
 
-    void loadInitialResolutions();
+    void loadResolutionsForPage();
 
     return () => {
       cancelled = true;
     };
-  }, [baseUrl]);
+  }, [baseUrl, page]);
 
   async function handleCreate(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -238,9 +262,14 @@ export function ResolutionPanel({
         throw new Error("The server returned invalid resolution data.");
       }
 
-      setResolutions((current) => [result, ...current]);
       setChangeSummary("");
       setResolutionSteps("");
+
+      if (page !== 0) {
+        setPage(0);
+      } else {
+        await loadResolutions(0);
+      }
     } catch (cause) {
       setError(
         cause instanceof Error
@@ -481,11 +510,19 @@ export function ResolutionPanel({
       )}
 
       <div className="mt-8">
-        <div className="flex items-center justify-between gap-4">
-          <h3 className="font-semibold">Resolution history</h3>
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="flex flex-wrap items-baseline gap-3">
+            <h3 className="font-semibold">Resolution history</h3>
+            {pageInfo ? (
+              <span className="text-sm text-muted">
+                {pageInfo.totalElements}{" "}
+                {pageInfo.totalElements === 1 ? "resolution" : "resolutions"}
+              </span>
+            ) : null}
+          </div>
           <button
             type="button"
-            onClick={() => void loadResolutions()}
+            onClick={() => void loadResolutions(page)}
             disabled={loading}
             className="text-sm font-medium text-primary hover:underline disabled:opacity-50"
           >
@@ -810,6 +847,34 @@ export function ResolutionPanel({
             );
           })}
         </div>
+
+        {pageInfo && pageInfo.totalPages > 1 ? (
+          <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
+            <p className="text-sm text-secondary">
+              Page {pageInfo.number + 1} of {pageInfo.totalPages}
+            </p>
+
+            <div className="flex gap-2">
+              <button
+                type="button"
+                disabled={pageInfo.first || loading}
+                onClick={() => setPage((current) => Math.max(0, current - 1))}
+                className="rounded-lg border border-border px-4 py-2 text-sm font-medium hover:bg-background disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                Previous
+              </button>
+
+              <button
+                type="button"
+                disabled={pageInfo.last || loading}
+                onClick={() => setPage((current) => current + 1)}
+                className="rounded-lg border border-border px-4 py-2 text-sm font-medium hover:bg-background disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                Next
+              </button>
+            </div>
+          </div>
+        ) : null}
       </div>
     </section>
   );

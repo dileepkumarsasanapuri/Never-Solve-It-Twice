@@ -9,6 +9,12 @@ import { CreateIssueForm } from "@/features/issues/components/create-issue-form"
 import { LearningProposalsSection } from "@/features/learning-proposals/components/learning-proposals-section";
 import { KnowledgeBrowser } from "@/features/knowledge/components/knowledge-browser";
 import { requireAuthenticatedUser } from "@/lib/server/session";
+import {
+  DEFAULT_PAGE_SIZE,
+  MAX_PAGE_SIZE,
+  parseNonNegativeInt,
+  type PageResponse,
+} from "@/lib/pagination";
 
 export const instant = false;
 
@@ -110,6 +116,28 @@ interface PageProps {
     organizationId: string;
     projectId: string;
   }>;
+  searchParams: Promise<{
+    issuesPage?: string | string[];
+    proposalsPage?: string | string[];
+  }>;
+}
+
+function firstParam(value: string | string[] | undefined): string | null {
+  if (Array.isArray(value)) return value[0] ?? null;
+  return value ?? null;
+}
+
+function buildProjectPageHref(
+  organizationId: string,
+  projectId: string,
+  issuesPage: number,
+  proposalsPage: number,
+): string {
+  const query = new URLSearchParams();
+  if (issuesPage > 0) query.set("issuesPage", String(issuesPage));
+  if (proposalsPage > 0) query.set("proposalsPage", String(proposalsPage));
+  const suffix = query.toString();
+  return `/organizations/${organizationId}/projects/${projectId}${suffix ? `?${suffix}` : ""}`;
 }
 
 function isValidUuid(value: string): boolean {
@@ -140,9 +168,13 @@ function ErrorMessage({ message }: { message: string }) {
 async function ProjectDetails({
   organizationId,
   projectId,
+  issuesPage,
+  proposalsPage,
 }: {
   organizationId: string;
   projectId: string;
+  issuesPage: number;
+  proposalsPage: number;
 }) {
   await io();
 
@@ -247,12 +279,12 @@ async function ProjectDetails({
         : "Unable to load project members.";
   }
 
-  let issues: ProjectIssue[] = [];
+  let issuesPageData: PageResponse<ProjectIssue> | null = null;
   let issuesError: string | null = null;
 
   try {
-    issues = await backendRequest<ProjectIssue[]>(
-      `/api/v1/organizations/${organizationId}/projects/${projectId}/issues`,
+    issuesPageData = await backendRequest<PageResponse<ProjectIssue>>(
+      `/api/v1/organizations/${organizationId}/projects/${projectId}/issues?page=${issuesPage}&size=${DEFAULT_PAGE_SIZE}`,
       { accessToken },
     );
   } catch (error) {
@@ -270,12 +302,16 @@ async function ProjectDetails({
         : "Unable to load project issues.";
   }
 
-  let proposals: ProjectLearningProposal[] = [];
+  const issues = issuesPageData?.content ?? [];
+
+  let proposalsPageData: PageResponse<ProjectLearningProposal> | null = null;
   let proposalsError: string | null = null;
 
   try {
-    proposals = await backendRequest<ProjectLearningProposal[]>(
-      `/api/v1/organizations/${organizationId}/projects/${projectId}/learning-proposals`,
+    proposalsPageData = await backendRequest<
+      PageResponse<ProjectLearningProposal>
+    >(
+      `/api/v1/organizations/${organizationId}/projects/${projectId}/learning-proposals?page=${proposalsPage}&size=${DEFAULT_PAGE_SIZE}`,
       { accessToken },
     );
   } catch (error) {
@@ -291,6 +327,24 @@ async function ProjectDetails({
       error instanceof BackendApiError
         ? error.message
         : "Unable to load learning proposals.";
+  }
+
+  const proposals = proposalsPageData?.content ?? [];
+
+  let eligibleReplacements: ProjectLearningProposal[] | undefined;
+
+  if (project.canReview && project.status === "ACTIVE" && !proposalsError) {
+    try {
+      const eligiblePage = await backendRequest<
+        PageResponse<ProjectLearningProposal>
+      >(
+        `/api/v1/organizations/${organizationId}/projects/${projectId}/learning-proposals?page=0&size=${MAX_PAGE_SIZE}&eligibleForSupersede=true`,
+        { accessToken },
+      );
+      eligibleReplacements = eligiblePage.content;
+    } catch {
+      // Fallback to filtering the current page inside LearningProposalsSection.
+    }
   }
 
   return (
@@ -389,9 +443,9 @@ async function ProjectDetails({
               Reported issues
             </h3>
             <p className="text-sm text-muted">
-              {issuesError
+              {issuesError || !issuesPageData
                 ? "Unavailable"
-                : `${issues.length} ${issues.length === 1 ? "issue" : "issues"}`}
+                : `${issuesPageData.totalElements} ${issuesPageData.totalElements === 1 ? "issue" : "issues"}`}
             </p>
           </div>
 
@@ -404,46 +458,95 @@ async function ProjectDetails({
               No issues have been reported for this project yet.
             </p>
           ) : (
-            <ul className="mt-5 divide-y divide-border border-y border-border">
-              {issues.map((issue) => (
-                <li key={issue.id} className="py-5">
-                  <Link
-                    href={`/organizations/${organizationId}/projects/${projectId}/issues/${issue.id}`}
-                    className="group block rounded-md focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-focus"
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-3">
-                      <h4 className="text-sm font-semibold group-hover:text-primary group-hover:underline">
-                        {issue.title}
-                      </h4>
-                      <span className="rounded-full border border-border px-3 py-1 text-xs font-medium text-secondary">
-                        {issueStatusLabel(issue.status)}
-                      </span>
-                    </div>
-
-                    <p className="mt-2 line-clamp-2 text-sm leading-6 text-secondary">
-                      {issue.description}
-                    </p>
-
-                    <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-muted">
-                      {issue.component ? (
-                        <span>
-                          Component: {issue.component}
+            <>
+              <ul className="mt-5 divide-y divide-border border-y border-border">
+                {issues.map((issue) => (
+                  <li key={issue.id} className="py-5">
+                    <Link
+                      href={`/organizations/${organizationId}/projects/${projectId}/issues/${issue.id}`}
+                      className="group block rounded-md focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-focus"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <h4 className="text-sm font-semibold group-hover:text-primary group-hover:underline">
+                          {issue.title}
+                        </h4>
+                        <span className="rounded-full border border-border px-3 py-1 text-xs font-medium text-secondary">
+                          {issueStatusLabel(issue.status)}
                         </span>
-                      ) : null}
-                      {issue.affectedVersion ? (
+                      </div>
+
+                      <p className="mt-2 line-clamp-2 text-sm leading-6 text-secondary">
+                        {issue.description}
+                      </p>
+
+                      <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-muted">
+                        {issue.component ? (
+                          <span>
+                            Component: {issue.component}
+                          </span>
+                        ) : null}
+                        {issue.affectedVersion ? (
+                          <span>
+                            Version: {issue.affectedVersion}
+                          </span>
+                        ) : null}
                         <span>
-                          Version: {issue.affectedVersion}
+                          Created{" "}
+                          {new Date(issue.createdAt).toLocaleDateString()}
                         </span>
-                      ) : null}
-                      <span>
-                        Created{" "}
-                        {new Date(issue.createdAt).toLocaleDateString()}
+                      </div>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+
+              {issuesPageData && issuesPageData.totalPages > 1 ? (
+                <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
+                  <p className="text-sm text-secondary">
+                    Page {issuesPageData.number + 1} of{" "}
+                    {issuesPageData.totalPages}
+                  </p>
+
+                  <div className="flex gap-2">
+                    {issuesPageData.first ? (
+                      <span className="cursor-not-allowed rounded-lg border border-border px-4 py-2 text-sm font-medium opacity-50">
+                        Previous
                       </span>
-                    </div>
-                  </Link>
-                </li>
-              ))}
-            </ul>
+                    ) : (
+                      <Link
+                        href={buildProjectPageHref(
+                          organizationId,
+                          projectId,
+                          issuesPageData.number - 1,
+                          proposalsPage,
+                        )}
+                        className="rounded-lg border border-border px-4 py-2 text-sm font-medium hover:bg-background"
+                      >
+                        Previous
+                      </Link>
+                    )}
+
+                    {issuesPageData.last ? (
+                      <span className="cursor-not-allowed rounded-lg border border-border px-4 py-2 text-sm font-medium opacity-50">
+                        Next
+                      </span>
+                    ) : (
+                      <Link
+                        href={buildProjectPageHref(
+                          organizationId,
+                          projectId,
+                          issuesPageData.number + 1,
+                          proposalsPage,
+                        )}
+                        className="rounded-lg border border-border px-4 py-2 text-sm font-medium hover:bg-background"
+                      >
+                        Next
+                      </Link>
+                    )}
+                  </div>
+                </div>
+              ) : null}
+            </>
           )}
         </div>
       </div>
@@ -462,6 +565,56 @@ async function ProjectDetails({
           organizationId={organizationId}
           projectId={projectId}
           proposals={proposals}
+          totalCount={proposalsPageData?.totalElements ?? proposals.length}
+          eligibleReplacements={eligibleReplacements}
+          pagination={
+            proposalsPageData && proposalsPageData.totalPages > 1 ? (
+              <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
+                <p className="text-sm text-secondary">
+                  Page {proposalsPageData.number + 1} of{" "}
+                  {proposalsPageData.totalPages}
+                </p>
+
+                <div className="flex gap-2">
+                  {proposalsPageData.first ? (
+                    <span className="cursor-not-allowed rounded-lg border border-border px-4 py-2 text-sm font-medium opacity-50">
+                      Previous
+                    </span>
+                  ) : (
+                    <Link
+                      href={buildProjectPageHref(
+                        organizationId,
+                        projectId,
+                        issuesPage,
+                        proposalsPageData.number - 1,
+                      )}
+                      className="rounded-lg border border-border px-4 py-2 text-sm font-medium hover:bg-background"
+                    >
+                      Previous
+                    </Link>
+                  )}
+
+                  {proposalsPageData.last ? (
+                    <span className="cursor-not-allowed rounded-lg border border-border px-4 py-2 text-sm font-medium opacity-50">
+                      Next
+                    </span>
+                  ) : (
+                    <Link
+                      href={buildProjectPageHref(
+                        organizationId,
+                        projectId,
+                        issuesPage,
+                        proposalsPageData.number + 1,
+                      )}
+                      className="rounded-lg border border-border px-4 py-2 text-sm font-medium hover:bg-background"
+                    >
+                      Next
+                    </Link>
+                  )}
+                </div>
+              </div>
+            ) : null
+          }
           currentUserId={currentUser.userId}
           canReview={project.canReview}
           projectActive={project.status === "ACTIVE"}
@@ -568,6 +721,7 @@ async function ProjectDetails({
 
 export default async function ProjectDetailPage({
   params,
+  searchParams,
 }: PageProps) {
   const { organizationId, projectId } = await params;
 
@@ -575,10 +729,18 @@ export default async function ProjectDetailPage({
     notFound();
   }
 
+  const resolvedSearchParams = await searchParams;
+  const issuesPage =
+    parseNonNegativeInt(firstParam(resolvedSearchParams.issuesPage), 0) ?? 0;
+  const proposalsPage =
+    parseNonNegativeInt(firstParam(resolvedSearchParams.proposalsPage), 0) ?? 0;
+
   return (
     <ProjectDetails
       organizationId={organizationId}
       projectId={projectId}
+      issuesPage={issuesPage}
+      proposalsPage={proposalsPage}
     />
   );
 }

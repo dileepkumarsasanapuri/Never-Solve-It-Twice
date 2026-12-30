@@ -235,16 +235,19 @@ class IssueControllerIntegrationTest {
         assertThat(issue.get("version")).isEqualTo(0);
 
         // 2. Contributor lists project issues.
-        ResponseEntity<List> listResponse = restTemplate.exchange(
+        ResponseEntity<Map> listResponse = restTemplate.exchange(
                 issueUrl(organizationId, projectId),
                 HttpMethod.GET,
                 new HttpEntity<>(createAuthHeaders(contributor.get("accessToken"))),
-                List.class);
+                Map.class);
 
         assertThat(listResponse.getStatusCode()).isEqualTo(HttpStatus.OK);
-        assertThat(listResponse.getBody()).hasSize(1);
+        assertThat(listResponse.getBody()).isNotNull();
+        assertThat(listResponse.getBody().get("totalElements")).isEqualTo(1);
+        List<Map> listedIssues = (List<Map>) listResponse.getBody().get("content");
+        assertThat(listedIssues).hasSize(1);
 
-        Map listedIssue = (Map) listResponse.getBody().get(0);
+        Map listedIssue = listedIssues.get(0);
         assertThat(listedIssue.get("id")).isEqualTo(issueId);
 
         // 3. Contributor retrieves the individual issue.
@@ -480,30 +483,36 @@ class IssueControllerIntegrationTest {
         String secondIssueId = secondIssueResponse.getBody().get("id").toString();
 
         // List issues for the first project.
-        ResponseEntity<List> firstListResponse = restTemplate.exchange(
+        ResponseEntity<Map> firstListResponse = restTemplate.exchange(
                 issueUrl(organizationId, firstProjectId),
                 HttpMethod.GET,
                 new HttpEntity<>(createAuthHeaders(owner.get("accessToken"))),
-                List.class);
+                Map.class);
 
         assertThat(firstListResponse.getStatusCode()).isEqualTo(HttpStatus.OK);
-        assertThat(firstListResponse.getBody()).hasSize(1);
+        assertThat(firstListResponse.getBody()).isNotNull();
+        assertThat(firstListResponse.getBody().get("totalElements")).isEqualTo(1);
+        List<Map> firstListedIssues = (List<Map>) firstListResponse.getBody().get("content");
+        assertThat(firstListedIssues).hasSize(1);
 
-        Map firstListedIssue = (Map) firstListResponse.getBody().get(0);
+        Map firstListedIssue = firstListedIssues.get(0);
         assertThat(firstListedIssue.get("id")).isEqualTo(firstIssueId);
         assertThat(firstListedIssue.get("projectId")).isEqualTo(firstProjectId);
 
         // List issues for the second project.
-        ResponseEntity<List> secondListResponse = restTemplate.exchange(
+        ResponseEntity<Map> secondListResponse = restTemplate.exchange(
                 issueUrl(organizationId, secondProjectId),
                 HttpMethod.GET,
                 new HttpEntity<>(createAuthHeaders(owner.get("accessToken"))),
-                List.class);
+                Map.class);
 
         assertThat(secondListResponse.getStatusCode()).isEqualTo(HttpStatus.OK);
-        assertThat(secondListResponse.getBody()).hasSize(1);
+        assertThat(secondListResponse.getBody()).isNotNull();
+        assertThat(secondListResponse.getBody().get("totalElements")).isEqualTo(1);
+        List<Map> secondListedIssues = (List<Map>) secondListResponse.getBody().get("content");
+        assertThat(secondListedIssues).hasSize(1);
 
-        Map secondListedIssue = (Map) secondListResponse.getBody().get(0);
+        Map secondListedIssue = secondListedIssues.get(0);
         assertThat(secondListedIssue.get("id")).isEqualTo(secondIssueId);
         assertThat(secondListedIssue.get("projectId")).isEqualTo(secondProjectId);
     }
@@ -524,6 +533,58 @@ class IssueControllerIntegrationTest {
                 Map.class);
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+    }
+
+    @Test
+    void shouldPaginateProjectIssuesAndRejectInvalidParameters() {
+        Map<String, String> owner = registerAndLogin();
+        String organizationId = createOrganization(owner);
+        String projectId = createProject(organizationId, owner.get("accessToken"));
+
+        String first = createIssue(organizationId, projectId, owner.get("accessToken"))
+                .getBody().get("id").toString();
+        String second = createIssue(organizationId, projectId, owner.get("accessToken"))
+                .getBody().get("id").toString();
+        String third = createIssue(organizationId, projectId, owner.get("accessToken"))
+                .getBody().get("id").toString();
+
+        ResponseEntity<Map> page0 = restTemplate.exchange(
+                issueUrl(organizationId, projectId) + "?page=0&size=2",
+                HttpMethod.GET,
+                new HttpEntity<>(createAuthHeaders(owner.get("accessToken"))),
+                Map.class);
+        assertThat(page0.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(page0.getBody()).isNotNull();
+        assertThat(page0.getBody().get("totalElements")).isEqualTo(3);
+        assertThat(page0.getBody().get("totalPages")).isEqualTo(2);
+        assertThat(page0.getBody().get("number")).isEqualTo(0);
+        assertThat(page0.getBody().get("size")).isEqualTo(2);
+        List<Map> page0Content = (List<Map>) page0.getBody().get("content");
+        assertThat(page0Content).hasSize(2);
+
+        ResponseEntity<Map> page1 = restTemplate.exchange(
+                issueUrl(organizationId, projectId) + "?page=1&size=2",
+                HttpMethod.GET,
+                new HttpEntity<>(createAuthHeaders(owner.get("accessToken"))),
+                Map.class);
+        assertThat(page1.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(page1.getBody()).isNotNull();
+        List<Map> page1Content = (List<Map>) page1.getBody().get("content");
+        assertThat(page1Content).hasSize(1);
+
+        List<String> allIds = new java.util.ArrayList<>();
+        page0Content.forEach(item -> allIds.add(item.get("id").toString()));
+        page1Content.forEach(item -> allIds.add(item.get("id").toString()));
+        assertThat(allIds).containsExactlyInAnyOrder(first, second, third);
+
+        for (String query : List.of("?page=-1&size=10", "?page=0&size=0", "?page=0&size=51")) {
+            ResponseEntity<Map> invalid = restTemplate.exchange(
+                    issueUrl(organizationId, projectId) + query,
+                    HttpMethod.GET,
+                    new HttpEntity<>(createAuthHeaders(owner.get("accessToken"))),
+                    Map.class);
+            assertThat(invalid.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        }
     }
 
 }

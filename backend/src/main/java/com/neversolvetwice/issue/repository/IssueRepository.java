@@ -4,6 +4,8 @@ package com.neversolvetwice.issue.repository;
 import com.neversolvetwice.issue.entity.Issue;
 import com.neversolvetwice.issue.entity.IssueStatus;
 
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 
 import java.util.List;
@@ -16,6 +18,11 @@ public interface IssueRepository extends JpaRepository<Issue, UUID> {
             UUID id,
             UUID projectId,
             UUID organizationId);
+
+    Page<Issue> findAllByProjectIdAndOrganizationId(
+            UUID projectId,
+            UUID organizationId,
+            Pageable pageable);
 
     List<Issue> findAllByProjectIdAndOrganizationIdOrderByCreatedAtDesc(
             UUID projectId,

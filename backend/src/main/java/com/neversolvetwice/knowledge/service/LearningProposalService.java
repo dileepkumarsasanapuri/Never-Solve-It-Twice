@@ -2,6 +2,8 @@ package com.neversolvetwice.knowledge.service;
 
 import java.util.UUID;
 
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -9,6 +11,7 @@ import org.springframework.web.server.ResponseStatusException;
 import java.util.Arrays;
 import java.util.List;
 
+import com.neversolvetwice.common.util.PaginationUtils;
 import com.neversolvetwice.knowledge.dto.UpdateLearningProposalRequest;
 import com.neversolvetwice.knowledge.entity.LearningLifecycleStatus;
 import com.neversolvetwice.issue.entity.Resolution;
@@ -1139,20 +1142,34 @@ public class LearningProposalService {
     }
 
     @Transactional(readOnly = true)
-    public List<LearningProposalResponse> getProposals(
+    public Page<LearningProposalResponse> getProposals(
             UUID organizationId,
             UUID projectId,
-            UUID authenticatedUserId) {
+            UUID authenticatedUserId,
+            int page,
+            int size,
+            boolean eligibleForSupersede) {
 
         authorizeProposalReadAccess(organizationId, projectId, authenticatedUserId);
 
-        return learningProposalRepository
-                .findAllByOrganizationIdAndProjectIdOrderByCreatedAtDesc(
-                        organizationId,
-                        projectId)
-                .stream()
-                .map(LearningProposalResponse::from)
-                .toList();
+        Pageable pageable = PaginationUtils.createPageable(
+                page,
+                size,
+                PaginationUtils.CREATED_AT_DESC_ID_DESC);
+
+        Page<LearningProposal> proposals = eligibleForSupersede
+                ? learningProposalRepository
+                        .findEligibleReplacementsByOrganizationIdAndProjectId(
+                                organizationId,
+                                projectId,
+                                pageable)
+                : learningProposalRepository
+                        .findAllByOrganizationIdAndProjectId(
+                                organizationId,
+                                projectId,
+                                pageable);
+
+        return proposals.map(LearningProposalResponse::from);
     }
 
     @Transactional(readOnly = true)

@@ -2,6 +2,13 @@ import { NextResponse } from "next/server";
 import { validateCsrfRequest } from "@/lib/server/csrf";
 import { backendRequest } from "@/lib/server/api-client";
 import {
+  DEFAULT_PAGE,
+  DEFAULT_PAGE_SIZE,
+  MAX_PAGE_SIZE,
+  parseNonNegativeInt,
+  type PageResponse,
+} from "@/lib/pagination";
+import {
   apiErrorResponse,
   backendErrorResponse,
   getAccessToken,
@@ -58,7 +65,7 @@ async function getRouteIds(context: RouteContext) {
 }
 
 export async function GET(
-  _request: Request,
+  request: Request,
   context: RouteContext,
 ) {
   const ids = await getRouteIds(context);
@@ -77,9 +84,26 @@ export async function GET(
     return unauthenticatedResponse();
   }
 
+  const incoming = new URL(request.url).searchParams;
+  const page = parseNonNegativeInt(incoming.get("page"), DEFAULT_PAGE);
+  const size = parseNonNegativeInt(incoming.get("size"), DEFAULT_PAGE_SIZE);
+
+  if (page === null || size === null || size < 1 || size > MAX_PAGE_SIZE) {
+    return apiErrorResponse(
+      400,
+      "INVALID_PAGINATION",
+      "Page must be non-negative and page size must be between 1 and 50.",
+    );
+  }
+
+  const query = new URLSearchParams({
+    page: String(page),
+    size: String(size),
+  });
+
   try {
-    const resolutions = await backendRequest<ResolutionResponse[]>(
-      `/api/v1/organizations/${ids.organizationId}/projects/${ids.projectId}/issues/${ids.issueId}/resolutions`,
+    const resolutions = await backendRequest<PageResponse<ResolutionResponse>>(
+      `/api/v1/organizations/${ids.organizationId}/projects/${ids.projectId}/issues/${ids.issueId}/resolutions?${query.toString()}`,
       { accessToken },
     );
 

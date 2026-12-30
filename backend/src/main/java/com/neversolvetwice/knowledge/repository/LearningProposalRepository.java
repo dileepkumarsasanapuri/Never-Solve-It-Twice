@@ -1,9 +1,10 @@
 package com.neversolvetwice.knowledge.repository;
 
-import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import jakarta.persistence.LockModeType;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.repository.query.Param;
 import org.springframework.data.jpa.repository.Query;
@@ -20,9 +21,27 @@ public interface LearningProposalRepository
                         UUID organizationId,
                         UUID projectId);
 
-        List<LearningProposal> findAllByOrganizationIdAndProjectIdOrderByCreatedAtDesc(
+        Page<LearningProposal> findAllByOrganizationIdAndProjectId(
                         UUID organizationId,
-                        UUID projectId);
+                        UUID projectId,
+                        Pageable pageable);
+
+        @Query("""
+                        SELECT proposal
+                        FROM LearningProposal proposal
+                        WHERE proposal.organizationId = :organizationId
+                          AND proposal.projectId = :projectId
+                          AND proposal.lifecycleStatus = com.neversolvetwice.knowledge.entity.LearningLifecycleStatus.APPROVED
+                          AND proposal.indexingStatus = com.neversolvetwice.knowledge.entity.LearningIndexingStatus.INDEXED
+                          AND proposal.supersededByLearningId IS NULL
+                          AND proposal.supersedesLearningId IS NULL
+                          AND proposal.approvedRevision IS NOT NULL
+                          AND proposal.revision = proposal.approvedRevision
+                        """)
+        Page<LearningProposal> findEligibleReplacementsByOrganizationIdAndProjectId(
+                        @Param("organizationId") UUID organizationId,
+                        @Param("projectId") UUID projectId,
+                        Pageable pageable);
 
         boolean existsBySourceResolutionIdAndOrganizationIdAndProjectId(
                         UUID sourceResolutionId,

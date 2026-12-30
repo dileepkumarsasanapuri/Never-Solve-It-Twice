@@ -351,17 +351,20 @@ class ResolutionControllerIntegrationTest {
         assertThat(resolution.get("version")).isEqualTo(0);
 
         // Retrieve resolution history.
-        ResponseEntity<List> listResponse = restTemplate.exchange(
+        ResponseEntity<Map> listResponse = restTemplate.exchange(
                 resolutionUrl(organizationId, projectId, issueId),
                 HttpMethod.GET,
                 new HttpEntity<>(
                         createAuthHeaders(contributor.get("accessToken"))),
-                List.class);
+                Map.class);
 
         assertThat(listResponse.getStatusCode()).isEqualTo(HttpStatus.OK);
-        assertThat(listResponse.getBody()).hasSize(1);
+        assertThat(listResponse.getBody()).isNotNull();
+        assertThat(listResponse.getBody().get("totalElements")).isEqualTo(1);
+        List<Map> listedResolutions = (List<Map>) listResponse.getBody().get("content");
+        assertThat(listedResolutions).hasSize(1);
 
-        Map listedResolution = (Map) listResponse.getBody().get(0);
+        Map listedResolution = listedResolutions.get(0);
 
         assertThat(listedResolution.get("id")).isEqualTo(resolution.get("id"));
         assertThat(listedResolution.get("issueId")).isEqualTo(issueId);
@@ -381,14 +384,16 @@ class ResolutionControllerIntegrationTest {
                 projectId,
                 owner.get("accessToken"));
 
-        ResponseEntity<List> response = restTemplate.exchange(
+        ResponseEntity<Map> response = restTemplate.exchange(
                 resolutionUrl(organizationId, projectId, issueId),
                 HttpMethod.GET,
                 new HttpEntity<>(createAuthHeaders(owner.get("accessToken"))),
-                List.class);
+                Map.class);
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
-        assertThat(response.getBody()).isNotNull().isEmpty();
+        assertThat(response.getBody()).isNotNull();
+        assertThat(response.getBody().get("totalElements")).isEqualTo(0);
+        assertThat((List<?>) response.getBody().get("content")).isEmpty();
     }
 
     @Test
@@ -1449,5 +1454,55 @@ class ResolutionControllerIntegrationTest {
                 UUID.fromString(resolutionId));
 
         assertThat(verificationCount).isEqualTo(1L);
+    }
+
+    @Test
+    void shouldPaginateIssueResolutionsAndRejectInvalidParameters() {
+        Map<String, String> owner = registerAndLogin();
+        String organizationId = createOrganization(owner);
+        String projectId = createProject(organizationId, owner.get("accessToken"));
+        String issueId = createIssue(organizationId, projectId, owner.get("accessToken"));
+
+        for (int i = 0; i < 3; i++) {
+            ResponseEntity<Map> created = restTemplate.exchange(
+                    resolutionUrl(organizationId, projectId, issueId),
+                    HttpMethod.POST,
+                    new HttpEntity<>(
+                            Map.of(
+                                    "changeSummary", "Resolution attempt " + i,
+                                    "resolutionSteps", "Applied fix step " + i),
+                            createAuthHeaders(owner.get("accessToken"))),
+                    Map.class);
+            assertThat(created.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+        }
+
+        ResponseEntity<Map> page0 = restTemplate.exchange(
+                resolutionUrl(organizationId, projectId, issueId) + "?page=0&size=2",
+                HttpMethod.GET,
+                new HttpEntity<>(createAuthHeaders(owner.get("accessToken"))),
+                Map.class);
+        assertThat(page0.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(page0.getBody()).isNotNull();
+        assertThat(page0.getBody().get("totalElements")).isEqualTo(3);
+        assertThat(page0.getBody().get("totalPages")).isEqualTo(2);
+        assertThat((List<?>) page0.getBody().get("content")).hasSize(2);
+
+        ResponseEntity<Map> page1 = restTemplate.exchange(
+                resolutionUrl(organizationId, projectId, issueId) + "?page=1&size=2",
+                HttpMethod.GET,
+                new HttpEntity<>(createAuthHeaders(owner.get("accessToken"))),
+                Map.class);
+        assertThat(page1.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(page1.getBody()).isNotNull();
+        assertThat((List<?>) page1.getBody().get("content")).hasSize(1);
+
+        for (String query : List.of("?page=-1&size=10", "?page=0&size=0", "?page=0&size=51")) {
+            ResponseEntity<Map> invalid = restTemplate.exchange(
+                    resolutionUrl(organizationId, projectId, issueId) + query,
+                    HttpMethod.GET,
+                    new HttpEntity<>(createAuthHeaders(owner.get("accessToken"))),
+                    Map.class);
+            assertThat(invalid.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        }
     }
 }

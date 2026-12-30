@@ -66,6 +66,9 @@ interface LearningProposalsSectionProps {
   organizationId: string;
   projectId: string;
   proposals: LearningProposal[];
+  totalCount?: number;
+  eligibleReplacements?: LearningProposal[];
+  pagination?: React.ReactNode;
   currentUserId: string;
   canReview: boolean;
   projectActive: boolean;
@@ -148,6 +151,9 @@ export function LearningProposalsSection({
   organizationId,
   projectId,
   proposals,
+  totalCount,
+  eligibleReplacements,
+  pagination,
   currentUserId,
   canReview,
   projectActive,
@@ -553,7 +559,8 @@ export function LearningProposalsSection({
         </div>
 
         <p className="text-sm text-muted">
-          {proposals.length} {proposals.length === 1 ? "proposal" : "proposals"}
+          {(totalCount ?? proposals.length)}{" "}
+          {(totalCount ?? proposals.length) === 1 ? "proposal" : "proposals"}
         </p>
       </div>
 
@@ -605,7 +612,8 @@ export function LearningProposalsSection({
               projectActive &&
               proposal.lifecycleStatus === "APPROVED";
 
-            const replacementCandidates = proposals.filter(
+            const replacementPool = eligibleReplacements ?? proposals;
+            const replacementCandidates = replacementPool.filter(
               (candidate) =>
                 candidate.id !== proposal.id &&
                 candidate.lifecycleStatus === "APPROVED" &&
@@ -1154,6 +1162,8 @@ export function LearningProposalsSection({
           })}
         </ul>
       )}
+
+      {pagination}
 
       {canReview &&
       projectActive &&

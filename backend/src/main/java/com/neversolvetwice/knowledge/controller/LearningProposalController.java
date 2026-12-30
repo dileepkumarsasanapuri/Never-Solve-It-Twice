@@ -2,6 +2,7 @@ package com.neversolvetwice.knowledge.controller;
 
 import java.util.UUID;
 
+import org.springframework.data.domain.Page;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -14,6 +15,7 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.RequestHeader;
+import org.springframework.web.bind.annotation.RequestParam;
 
 import com.neversolvetwice.knowledge.dto.UpdateLearningProposalRequest;
 import com.neversolvetwice.knowledge.dto.CreateLearningProposalRequest;
@@ -38,17 +40,23 @@ public class LearningProposalController {
     }
 
     @GetMapping
-    public ResponseEntity<List<LearningProposalResponse>> getProposals(
+    public ResponseEntity<Page<LearningProposalResponse>> getProposals(
             @PathVariable UUID organizationId,
             @PathVariable UUID projectId,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "10") int size,
+            @RequestParam(defaultValue = "false") boolean eligibleForSupersede,
             @AuthenticationPrincipal Jwt jwt) {
 
         UUID authenticatedUserId = UUID.fromString(jwt.getSubject());
 
-        List<LearningProposalResponse> response = learningProposalService.getProposals(
+        Page<LearningProposalResponse> response = learningProposalService.getProposals(
                 organizationId,
                 projectId,
-                authenticatedUserId);
+                authenticatedUserId,
+                page,
+                size,
+                eligibleForSupersede);
 
         return ResponseEntity.ok(response);
     }
