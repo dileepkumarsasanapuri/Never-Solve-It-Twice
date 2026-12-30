@@ -770,6 +770,83 @@ class IssueAnalysisLifecycleServiceIntegrationTest {
         }
 
         @Test
+        void shouldFailExpiredLeaseAfterMaxRecoveriesAndStopRequeuing() {
+
+                Map<String, String> user = registerAndLogin();
+                UUID analysisId = createQueuedAnalysis(user);
+
+                // Initial claim (lease_recovery_count = 0).
+                Optional<ClaimedIssueAnalysis> initial = lifecycleService.claimNext(
+                                "test-provider",
+                                "test-model");
+
+                assertThat(initial).isPresent();
+                assertThat(initial.get().analysisId()).isEqualTo(analysisId);
+
+                // Allow exactly MAX_LEASE_RECOVERIES automatic recoveries.
+                for (int recovery = 1; recovery <= IssueAnalysisLifecycleService.MAX_LEASE_RECOVERIES; recovery++) {
+                        jdbcTemplate.update(
+                                        """
+                                                        UPDATE issue_analyses
+                                                        SET lease_expires_at = ?
+                                                        WHERE id = ?
+                                                        """,
+                                        Timestamp.from(Instant.now().minusSeconds(1)),
+                                        analysisId);
+
+                        Optional<ClaimedIssueAnalysis> recovered = lifecycleService.claimNext(
+                                        "test-provider",
+                                        "test-model");
+
+                        assertThat(recovered).isPresent();
+                        assertThat(recovered.get().analysisId()).isEqualTo(analysisId);
+
+                        Integer recoveryCount = jdbcTemplate.queryForObject(
+                                        "SELECT lease_recovery_count FROM issue_analyses WHERE id = ?",
+                                        Integer.class,
+                                        analysisId);
+
+                        assertThat(recoveryCount).isEqualTo(recovery);
+                }
+
+                // Final expiry after exhausting recoveries must transition to FAILED.
+                jdbcTemplate.update(
+                                """
+                                                UPDATE issue_analyses
+                                                SET lease_expires_at = ?
+                                                WHERE id = ?
+                                                """,
+                                Timestamp.from(Instant.now().minusSeconds(1)),
+                                analysisId);
+
+                Optional<ClaimedIssueAnalysis> afterExhaustion = lifecycleService.claimNext(
+                                "test-provider",
+                                "test-model");
+
+                assertThat(afterExhaustion).isEmpty();
+
+                Map<String, Object> failedRow = jdbcTemplate.queryForMap(
+                                """
+                                                SELECT status, error_code, error_message,
+                                                       claim_token, lease_expires_at,
+                                                       lease_recovery_count, completed_at, started_at
+                                                FROM issue_analyses
+                                                WHERE id = ?
+                                                """,
+                                analysisId);
+
+                assertThat(failedRow.get("status")).isEqualTo("FAILED");
+                assertThat(failedRow.get("error_code")).isEqualTo("LEASE_EXPIRED_MAX_RETRIES");
+                assertThat(failedRow.get("error_message")).isNotNull();
+                assertThat(failedRow.get("claim_token")).isNull();
+                assertThat(failedRow.get("lease_expires_at")).isNull();
+                assertThat(failedRow.get("lease_recovery_count"))
+                                .isEqualTo(IssueAnalysisLifecycleService.MAX_LEASE_RECOVERIES);
+                assertThat(((Timestamp) failedRow.get("completed_at")).toInstant())
+                                .isAfterOrEqualTo(((Timestamp) failedRow.get("started_at")).toInstant());
+        }
+
+        @Test
         void shouldRejectLeaseRenewalAfterLeaseExpires() {
 
                 Map<String, String> user = registerAndLogin();

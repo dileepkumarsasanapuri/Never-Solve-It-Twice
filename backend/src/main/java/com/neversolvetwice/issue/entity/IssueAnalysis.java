@@ -74,6 +74,9 @@ public class IssueAnalysis {
     @Column(name = "lease_expires_at")
     private Instant leaseExpiresAt;
 
+    @Column(name = "lease_recovery_count", nullable = false)
+    private int leaseRecoveryCount = 0;
+
     @Version
     @Column(nullable = false)
     private long version;
@@ -349,5 +352,9 @@ public class IssueAnalysis {
 
     public Instant getLeaseExpiresAt() {
         return leaseExpiresAt;
+    }
+
+    public int getLeaseRecoveryCount() {
+        return leaseRecoveryCount;
     }
 }

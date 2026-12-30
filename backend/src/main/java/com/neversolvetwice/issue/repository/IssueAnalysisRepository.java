@@ -58,14 +58,38 @@ public interface IssueAnalysisRepository
         @Modifying(flushAutomatically = true, clearAutomatically = true)
         @Query(value = """
                         UPDATE issue_analyses
-                        SET status = 'QUEUED',
-                            started_at = NULL,
+                        SET status = 'FAILED',
+                            result = NULL,
+                            error_code = 'LEASE_EXPIRED_MAX_RETRIES',
+                            error_message = 'Analysis exceeded the maximum number of automatic recovery attempts.',
+                            completed_at = GREATEST(:now, started_at),
                             claim_token = NULL,
                             lease_expires_at = NULL,
                             version = version + 1,
                             updated_at = CURRENT_TIMESTAMP
                         WHERE status = 'PROCESSING'
                           AND lease_expires_at <= :now
+                          AND lease_recovery_count >= :maxRecoveries
                         """, nativeQuery = true)
-        int recoverExpiredLeases(@Param("now") Instant now);
+        int failExpiredLeases(
+                        @Param("now") Instant now,
+                        @Param("maxRecoveries") int maxRecoveries);
+
+        @Modifying(flushAutomatically = true, clearAutomatically = true)
+        @Query(value = """
+                        UPDATE issue_analyses
+                        SET status = 'QUEUED',
+                            started_at = NULL,
+                            claim_token = NULL,
+                            lease_expires_at = NULL,
+                            lease_recovery_count = lease_recovery_count + 1,
+                            version = version + 1,
+                            updated_at = CURRENT_TIMESTAMP
+                        WHERE status = 'PROCESSING'
+                          AND lease_expires_at <= :now
+                          AND lease_recovery_count < :maxRecoveries
+                        """, nativeQuery = true)
+        int recoverExpiredLeases(
+                        @Param("now") Instant now,
+                        @Param("maxRecoveries") int maxRecoveries);
 }

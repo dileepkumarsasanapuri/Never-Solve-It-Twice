@@ -17,6 +17,8 @@ import java.util.UUID;
 @Service
 public class IssueAnalysisLifecycleService {
 
+    static final int MAX_LEASE_RECOVERIES = 3;
+
     private final IssueAnalysisRepository issueAnalysisRepository;
     private final IssueRepository issueRepository;
     private final AiWorkerProperties workerProperties;
@@ -113,7 +115,10 @@ public class IssueAnalysisLifecycleService {
             String provider,
             String model) {
 
-        issueAnalysisRepository.recoverExpiredLeases(Instant.now());
+        Instant now = Instant.now();
+
+        issueAnalysisRepository.failExpiredLeases(now, MAX_LEASE_RECOVERIES);
+        issueAnalysisRepository.recoverExpiredLeases(now, MAX_LEASE_RECOVERIES);
 
         Optional<IssueAnalysis> nextAnalysis = issueAnalysisRepository.findNextQueuedForUpdateSkipLocked();
 
