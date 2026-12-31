@@ -16,7 +16,7 @@ public class ChatModelProperties {
 
     private String apiKey = "";
 
-    private String model = "openai/gpt-oss-20b";
+    private String model = "openai/gpt-oss-120b";
 
     private Duration connectTimeout = Duration.ofSeconds(5);
 
